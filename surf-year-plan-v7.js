@@ -1,5 +1,5 @@
 (()=>{ 'use strict'; const buildV7=function buildV7(previous, clock=()=>new Date()){
-const VERSION=7,START='2026-12-01',END='2027-09-30',PROGRAM=previous.id,copy=x=>JSON.parse(JSON.stringify(x));
+const VERSION=7,START='2026-12-02',END='2027-09-30',PROGRAM=previous.id,copy=x=>JSON.parse(JSON.stringify(x));
 const iso=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'),today=()=>iso(clock());
 const config=[
 [0,'Wiedereinstieg','Muskelaufbau & Wiedereinstieg',1,10,1,2.5,10,1,4,30,11.5,1,75],
@@ -27,11 +27,11 @@ else{e.reps=fmt(d)+' km · '+fmt(v)+' km/h · '+g+' % Steigung';e.timeMin=Math.c
 };
 run(2,'short',c[3],c[4],c[5]);run(5,'intervals');run(6,'long',c[6],c[7],c[8]);return p;
 });
-const months=plans.map((p,i)=>({month:i+1,planId:p.id,phase:p.phase,focus:p.focus,weeks:Math.ceil(new Date(2026,11+i+1,0).getDate()/7),cardio:[2,5,6].map(w=>p.days[w].ex.find(e=>e.cat==='Ausdauer').reps).join(' · '),test:'Gewicht oder Wiederholungen erst bei sauberer Technik steigern. Cardio nur steigern, wenn gut verträglich.',deload:'Woche 4: ca. 40 % weniger Kraftsätze, Cardio ca. 30 % kürzer. Erste Dezemberwoche: maximal zwei Arbeitssätze pro Kraftübung, leicht trainieren.'}));
+const months=plans.map((p,i)=>({month:i+1,planId:p.id,phase:p.phase,focus:p.focus,weeks:Math.ceil(new Date(2026,11+i+1,0).getDate()/7),cardio:[2,5,6].map(w=>p.days[w].ex.find(e=>e.cat==='Ausdauer').reps).join(' · '),test:'Gewicht oder Wiederholungen erst bei sauberer Technik steigern. Cardio nur steigern, wenn gut verträglich.',deload:'Woche 4: ca. 40 % weniger Kraftsätze, Cardio ca. 30 % kürzer. Erste sieben Tage ab Programmstart: maximal zwei Arbeitssätze pro Kraftübung, leicht trainieren.'}));
 function context(state,date,plan){
 if(plan?.programId!==PROGRAM||!state?.annualProgram?.startDate||date<START||date>END)return null;
 const start=new Date(START+'T12:00:00'),target=new Date(date+'T12:00:00'),month=Math.max(1,Math.min(10,(target.getFullYear()-2026)*12+target.getMonth()-11+1));
-const weekInMonth=Math.floor((target.getDate()-1)/7)+1,deload=weekInMonth===4,comeback=date<='2026-12-07';
+const weekInMonth=Math.floor((target.getDate()-1)/7)+1,deload=weekInMonth===4,comeback=target>=start&&Math.round((target-start)/86400000)<7;
 const programWeek=Math.max(1,Math.floor(Math.round((target-start)/86400000)/7)+1);
 return {programWeek,weekInMonth,deload,comeback,bridge:false,recovery:deload||comeback,scheduledMonth:month};
 }
@@ -53,7 +53,7 @@ const extras=(existing?.days?.find(x=>x.weekday===d.weekday)?.ex||[]).filter(e=>
 next.updatedAt=now;if(ix<0)state.plans.push(next);else state.plans[ix]=next;changed=true;
 }
 if(reset){state.annualProgram={...state.annualProgram,id:PROGRAM,revision:VERSION,resetVersion:VERSION,startDate:START,currentMonth:1,installedAt:now};state.missedTrackingSince=START}
-else {state.annualProgram.revision=VERSION;state.annualProgram.startDate=START}
+else {state.annualProgram.revision=VERSION;if(state.annualProgram.startDate!==START){state.annualProgram.startDate=START;state.missedTrackingSince=START;state.modifiedAt=Math.max(Number(state.modifiedAt)||0,now)}}
 const scheduled=context(state,today(),{programId:PROGRAM})?.scheduledMonth||1;
 if(oldProgram||!state.plans.some(p=>p.id===state.activePlanId)){
 const target=state.plans.find(p=>p.id==='surf-year-month-'+scheduled)||state.plans.find(p=>p.programId===PROGRAM);
