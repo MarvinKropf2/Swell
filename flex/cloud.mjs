@@ -63,6 +63,7 @@ export async function accountAction(action,email,password) {
   const a=await loaded
   if(!a) throw Error('Prüfe deine Verbindung und lade die App erneut.')
   try {
+    if(action==='google') await a.signInWithPopup(auth,new a.GoogleAuthProvider())
     if(action==='login') await a.signInWithEmailAndPassword(auth,email,password)
     if(action==='register') await a.createUserWithEmailAndPassword(auth,email,password)
     if(action==='logout') await a.signOut(auth)

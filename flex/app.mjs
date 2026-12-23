@@ -1,6 +1,6 @@
 import {key,date,add,monday,clock,mins,timeOf,availability} from './planner.mjs'
 import {planWeek,migrate,duration,label} from './weekly.mjs'
-import {connect,saveCloud,accountAction} from './cloud.mjs'
+import {connect,saveCloud,accountAction} from './cloud.mjs?v=3'
 const $=s=>document.querySelector(s), icon=id=>'<svg aria-hidden="true"><use href="#'+id+'"/></svg>', esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const today=()=>key(new Date()), uid=()=>crypto.randomUUID(), fmt=(d,opt={weekday:'long',day:'numeric',month:'long'})=>date(d).toLocaleDateString('de-CH',opt), short=d=>fmt(d,{day:'numeric',month:'short'}), times=r=>clock(r.start)+'–'+clock(r.end)
 const blank=()=>({schema:2,plans:[],sessions:[],hours:[{start:480,end:1260}],days:{},busy:{},weeks:{},updated:0})
@@ -8,7 +8,7 @@ let account={uid:'',status:'Lokal gespeichert'},state,tab='home',sub='',selected
 const sk=()=> 'swell.flex.v1.'+(account.uid||'local')
 function read(){try{return migrate(JSON.parse(localStorage.getItem(sk())))||blank()}catch{return blank()}}
 state=read()
-const btn=(action,text,cls='secondary',value='')=>'<button type="button" class="'+cls+'" data-action="'+action+'" data-value="'+esc(value)+'">'+text+'</button>'
+const btn=(action,text,cls='secondary',value='')=>'<button type="button" '+({close:'aria-label="Schliessen" ',edit:'aria-label="Bearbeiten" ',drop:'aria-label="Übung entfernen" ',apple:'aria-label="Apple Kalender verbinden" ',detail:'aria-label="Training ansehen" '}[action]||'')+'class="'+cls+'" data-action="'+action+'" data-value="'+esc(value)+'">'+text+'</button>'
 const header=(k,t)=>'<div class="eyebrow">'+esc(k)+'</div><h1>'+esc(t)+'</h1>'
 const section=(t,r='')=>'<div class="section"><h2>'+esc(t)+'</h2>'+r+'</div>'
 const weekDays=w=>Array.from({length:7},(_,i)=>add(w,i))
@@ -96,7 +96,7 @@ function hours(d){
  modal(d?fmt(d):'Standardzeiten','<form id="hoursform" data-day="'+esc(d)+'"><p class="sub">Zeitraum, in dem Training möglich ist. Kalendertermine werden abgezogen.</p><div class="flex-hours"><label class="flex-field">Von<input name="start" type="time" required value="'+clock(r[0]?.start??480)+'"></label><label class="flex-field">Bis<input name="end" type="time" required value="'+clock(r.at(-1)?.end??1260)+'"></label></div><button class="primary full">Speichern</button>'+ (d?btn('off','Kein Training an diesem Tag','secondary full',d)+btn('reset','Standardzeiten verwenden','text-btn full',d):'')+'</form>')
 }
 function settings(){modal('Einstellungen','<div class="card settings-account"><div class="grow"><strong>'+esc(account.email||'Nicht angemeldet')+'</strong><p class="sub" id="syncStatus">'+esc(account.status)+'</p></div>'+btn(account.uid?'logout':'login',account.uid?'Abmelden':'Anmelden','secondary')+'</div><div class="card"><div class="day-item">Apple Kalender'+btn('apple',icon('chevron'),'icon-btn')+'</div><div class="day-item">Standardzeiten'+btn('hours',icon('chevron'),'icon-btn')+'</div></div>')}
-function login(reg=false){modal(reg?'Konto erstellen':'Anmelden','<form id="authform" data-mode="'+(reg?'register':'login')+'"><label class="flex-field">E-Mail<input name="email" type="email" autocomplete="username" required></label><label class="flex-field">Passwort<input name="password" type="password" minlength="6" required autocomplete="'+(reg?'new-password':'current-password')+'"></label><button class="primary full">'+(reg?'Registrieren':'Anmelden')+'</button>'+btn(reg?'login':'register',reg?'Ich habe ein Konto':'Konto erstellen','text-btn full')+btn('resetpassword','Passwort vergessen','text-btn full')+'</form>')}
+function login(reg=false){modal(reg?'Konto erstellen':'Anmelden','<form id="authform" data-mode="'+(reg?'register':'login')+'"><label class="flex-field">E-Mail<input name="email" type="email" autocomplete="username" required></label><label class="flex-field">Passwort<input name="password" type="password" minlength="6" required autocomplete="'+(reg?'new-password':'current-password')+'"></label><button class="primary full">'+(reg?'Registrieren':'Anmelden')+'</button>'+btn(reg?'login':'register',reg?'Ich habe ein Konto':'Konto erstellen','text-btn full')+btn('resetpassword','Passwort vergessen','text-btn full')+'</form>'+btn('google','Mit Google anmelden','secondary full'))}
 function pick(d){modal('Training auswählen',state.plans.length?'<div class="card">'+state.plans.map(p=>row(p,'manual',d+'|'+p.id)).join('')+'</div>':btn('new','Trainingstag erstellen','primary full'))}
 function modExercise(i){
  const s=state.sessions.find(x=>x.sid===sessionId),e=i===''?null:s.exercises[Number(i)]
@@ -126,7 +126,7 @@ async function syncCalendar(force=false){
    const items=[0,7,14,21].flatMap(offset=>getWeek(add(from,offset)).items).filter(s=>s.day>=today()&&!s.done&&!s.sid)
    await calendarApi('write',{from:today(),to:add(from,28),events:items.map(s=>({id:s.id,day:s.day,name:s.name,parts:s.parts||[{start:s.start,end:s.end}]})),zone:Intl.DateTimeFormat().resolvedOptions().timeZone})
   }
- }catch(e){calendarStatus.message=e.message;if(force)notify(e.message)}
+ }catch(e){calendarStatus.message=e.message;if(force)notify(e.message);if(sub!=='editor'&&sub!=='session'&&!$('#modal').innerHTML)render()}
  finally{syncing=false}
 }
 function changed(t){persist();close();render();if(t)notify(t);if(calendarStatus.connected)void syncCalendar()}
@@ -168,6 +168,7 @@ document.addEventListener('click',async e=>{
  case 'reset':delete state.days[v];changed('Standardzeiten übernommen');break
  case 'login':login();break
  case 'register':login(true);break
+ case 'google':try{await accountAction('google');close()}catch(err){fail(err.message)}break
  case 'logout':try{if(calendarStatus.connected){await calendarApi('disconnect');calendarStatus={connected:false};state.busy={};persist(false)}await accountAction('logout');close()}catch(err){fail(err.message)}break
  case 'resetpassword':try{await accountAction('resetPassword',$('#authform').elements.email.value);notify('Prüfe dein E-Mail-Postfach')}catch(err){fail(err.message)}break
  case 'apple':apple();break
@@ -186,7 +187,7 @@ document.addEventListener('submit',async e=>{
   persist();view('training');notify('Trainingstag gespeichert');void syncCalendar()
  }
  if(f.id==='hoursform'){const start=mins(d.get('start')),end=mins(d.get('end'));if(start>=end)return fail('Endzeit muss nach Startzeit liegen.');const day=f.dataset.day;if(day)state.days[day]=[{start,end}];else state.hours=[{start,end}];changed()}
- if(f.id==='sessionexercise'){const ex={name:d.get('title').trim(),sets:Number(d.get('sets')),kind:'strength',checks:Array(Number(d.get('sets'))).fill(false)};if(!ex.name)return fail('Bitte einen Namen eingeben.');const s=current(),i=f.dataset.index;if(i==='')s.exercises.push(ex);else s.exercises[Number(i)]=ex;changed()}
+ if(f.id==='sessionexercise'){const ex={name:d.get('title').trim(),sets:Number(d.get('sets')),kind:'strength',checks:Array(Number(d.get('sets'))).fill(false)};if(!ex.name)return fail('Bitte einen Namen eingeben.');const s=current(),i=f.dataset.index;if(i==='')s.exercises.push(ex);else {const old=s.exercises[Number(i)];s.exercises[Number(i)]=old.kind==='cardio'?{...ex,kind:'cardio',minutes:old.minutes,sets:1,checks:[false]}:ex}changed()}
  if(f.id==='authform'||f.id==='appleform'){
   const b=f.querySelector('button[type=submit],button');b.disabled=true
   try{if(f.id==='authform'){await accountAction(f.dataset.mode,d.get('email'),d.get('password'));close()}
