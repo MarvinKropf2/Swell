@@ -1,6 +1,6 @@
-const CACHE='swell-flex-v5-spacing'
-const files=['/flex','/flex/style.css?v=4','/flex/app.mjs?v=5','/flex/weekly.mjs',
-  '/flex/planner.mjs','/flex/cloud.mjs?v=4',
+const CACHE='swell-flex-v6-account'
+const files=['/flex','/flex/style.css?v=5','/flex/app.mjs?v=6','/flex/weekly.mjs',
+  '/flex/planner.mjs','/flex/cloud.mjs?v=5',
   '/flex/manifest.webmanifest','/icons/swell-icon-192.png','/icons/swell-icon-512.png','/icons/apple-touch-icon.png','/icons/swell-icon.svg','/firebase-config.js']
 self.addEventListener('install',event=>{
   event.waitUntil(caches.open(CACHE).then(c=>c.addAll(files)).then(()=>self.skipWaiting()))

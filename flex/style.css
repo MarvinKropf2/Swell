@@ -198,3 +198,12 @@ html[data-visual="apple"] .nav{grid-template-columns:repeat(3,1fr)}
   .flex-week-controls{gap:4px}
   .flex-editor-row{grid-template-columns:minmax(0,1fr) 52px 40px}
 }
+
+/* Account hub */
+.flex-account-card{display:grid;gap:12px}
+.flex-account-card .settings-row{padding:12px 0 0;margin:0;overflow-wrap:anywhere}
+.flex-account-card .email-auth-separator{margin:0}
+.flex-account-card>.sub+.full,.flex-account-card>.full+.full{margin-top:0}
+.flex-account-card .account-verified{color:var(--sage)}
+.settings-account .account-avatar{flex-shrink:0}
+.settings-account .grow{overflow-wrap:anywhere}

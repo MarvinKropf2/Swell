@@ -1,6 +1,6 @@
 import {key,date,add,monday,clock,mins,timeOf,availability} from './planner.mjs'
 import {planWeek,migrate,duration,label} from './weekly.mjs'
-import {connect,saveCloud,accountAction} from './cloud.mjs?v=4'
+import {connect,saveCloud,accountAction} from './cloud.mjs?v=5'
 const $=s=>document.querySelector(s), icon=id=>'<svg aria-hidden="true"><use href="#'+id+'"/></svg>', esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const today=()=>key(new Date()), uid=()=>crypto.randomUUID(), fmt=(d,opt={weekday:'long',day:'numeric',month:'long'})=>date(d).toLocaleDateString('de-CH',opt), short=d=>fmt(d,{day:'numeric',month:'short'}), times=r=>clock(r.start)+'–'+clock(r.end)
 const blank=()=>({schema:2,plans:[],sessions:[],hours:[{start:480,end:1260}],days:{},busy:{},weeks:{},updated:0})
@@ -8,7 +8,7 @@ let account={uid:'',status:'Lokal gespeichert'},state,tab='home',sub='',selected
 const sk=()=> 'swell.flex.v1.'+(account.uid||'local')
 function read(){try{return migrate(JSON.parse(localStorage.getItem(sk())))||blank()}catch{return blank()}}
 state=read()
-const btn=(action,text,cls='secondary',value='')=>'<button type="button" '+({close:'aria-label="Schliessen" ',edit:'aria-label="Bearbeiten" ',drop:'aria-label="Übung entfernen" ',apple:'aria-label="Apple Kalender verbinden" ',detail:'aria-label="Training ansehen" '}[action]||'')+'class="'+cls+'" data-action="'+action+'" data-value="'+esc(value)+'">'+text+'</button>'
+const btn=(action,text,cls='secondary',value='')=>'<button type="button" '+({close:'aria-label="Schliessen" ',account:'aria-label="Mein Konto" ',edit:'aria-label="Bearbeiten" ',drop:'aria-label="Übung entfernen" ',apple:'aria-label="Apple Kalender verbinden" ',detail:'aria-label="Training ansehen" '}[action]||'')+'class="'+cls+'" data-action="'+action+'" data-value="'+esc(value)+'">'+text+'</button>'
 const header=(k,t)=>'<div class="eyebrow">'+esc(k)+'</div><h1>'+esc(t)+'</h1>'
 const section=(t,r='')=>'<div class="section"><h2>'+esc(t)+'</h2>'+r+'</div>'
 const weekDays=w=>Array.from({length:7},(_,i)=>add(w,i))
@@ -95,8 +95,15 @@ function hours(d){
  const r=state.days[d]??state.hours
  modal(d?fmt(d):'Standardzeiten','<form id="hoursform" data-day="'+esc(d)+'"><p class="sub">Zeitraum, in dem Training möglich ist. Kalendertermine werden abgezogen.</p><div class="flex-hours"><label class="flex-field">Von<input name="start" type="time" required value="'+clock(r[0]?.start??480)+'"></label><label class="flex-field">Bis<input name="end" type="time" required value="'+clock(r.at(-1)?.end??1260)+'"></label></div><button class="primary full">Speichern</button>'+ (d?btn('off','Kein Training an diesem Tag','secondary full',d)+btn('reset','Standardzeiten verwenden','text-btn full',d):'')+'</form>')
 }
-function settings(){modal('Einstellungen','<div class="card settings-account"><div class="grow"><strong>'+esc(account.email||'Nicht angemeldet')+'</strong><p class="sub" id="syncStatus">'+esc(account.status)+'</p></div>'+btn(account.uid?'logout':'login',account.uid?'Abmelden':'Anmelden','secondary')+'</div><div class="card"><div class="day-item">Apple Kalender'+btn('apple',icon('chevron'),'icon-btn')+'</div><div class="day-item">Standardzeiten'+btn('hours',icon('chevron'),'icon-btn')+'</div></div>')}
-function login(reg=false){modal(reg?'Konto erstellen':'Anmelden','<form id="authform" data-mode="'+(reg?'register':'login')+'"><label class="flex-field">E-Mail<input name="email" type="email" autocomplete="username" required></label><label class="flex-field">Passwort<input name="password" type="password" minlength="6" required autocomplete="'+(reg?'new-password':'current-password')+'"></label><button class="primary full">'+(reg?'Registrieren':'Anmelden')+'</button>'+btn(reg?'login':'register',reg?'Ich habe ein Konto':'Konto erstellen','text-btn full')+btn('resetpassword','Passwort vergessen','text-btn full')+'</form>'+btn('google','Mit Google anmelden','secondary full'))}
+function settings(){modal('Einstellungen','<div class="card settings-account"><span class="account-avatar" aria-hidden="true">'+(account.uid?esc((account.name||account.email||'S').charAt(0).toUpperCase()):icon('weight'))+'</span><div class="grow"><strong>'+esc(account.name||account.email||'Mein Konto')+'</strong><p class="sub" id="syncStatus">'+esc(account.status)+'</p></div>'+btn('account',icon('chevron'),'icon-btn')+'</div><div class="card"><div class="day-item">Apple Kalender'+btn('apple',icon('chevron'),'icon-btn')+'</div><div class="day-item">Standardzeiten'+btn('hours',icon('chevron'),'icon-btn')+'</div></div>')}
+function accountHub(){
+ const signed=!!account.uid,providers=account.providers||[],email=account.email||'',verified=!!account.verified
+ modal('Mein Konto',signed?
+ '<div class="card flex-account-card"><div class="settings-account"><span class="account-avatar">'+esc((account.name||email||'S').charAt(0).toUpperCase())+'</span><div class="grow"><strong>'+esc(account.name||'Swellflex-Konto')+'</strong><p class="sub">'+esc(email)+'</p></div></div><div class="settings-row"><small><i class="sync-dot '+(account.status==='Mit Konto verbunden'?'on':'')+'"></i><span id="syncStatus">'+esc(account.status)+'</span></small></div></div><div class="card flex-account-card"><h3>Kontosicherheit</h3><div class="settings-row"><strong>E-Mail-Adresse</strong><small class="'+(verified?'account-verified':'')+'">'+(verified?'Bestätigt':'Noch nicht bestätigt')+'</small></div>'+(!verified&&email?btn('verifyemail','Bestätigungs-E-Mail senden','secondary full')+btn('refreshaccount','Bestätigung prüfen','text-btn full'):'')+'<div class="settings-row"><strong>Anmeldemethode</strong><small>'+esc(providers.map(p=>p==='google.com'?'Google':p==='password'?'E-Mail und Passwort':p).join(' · ')||'Konto')+'</small></div>'+(providers.includes('password')?btn('accountreset','Passwort zurücksetzen','secondary full'):verified&&email&&providers.includes('google.com')?btn('linkpassword','E-Mail-Anmeldung einrichten','secondary full'):'')+'</div>'+btn('logout','Abmelden','secondary full flex-danger-action'):
+ '<div class="card flex-account-card"><h3>Auf allen Geräten synchronisieren</h3><p class="sub">Melde dich an, um deine Trainingspläne und abgeschlossenen Trainings mit deinem Konto zu synchronisieren.</p><div class="settings-row"><small><i class="sync-dot"></i><span id="syncStatus">'+esc(account.status)+'</span></small></div>'+btn('google','Mit Google anmelden','primary full')+'<div class="email-auth-separator">oder</div>'+btn('login','Mit E-Mail anmelden','secondary full')+btn('register','Neues Konto erstellen','text-btn full')+'</div><p class="sub">Ohne Konto bleiben deine Trainings lokal in diesem Browser gespeichert.</p>')
+}
+function login(reg=false){modal(reg?'Konto erstellen':'Anmelden','<form id="authform" data-mode="'+(reg?'register':'login')+'"><label class="flex-field">E-Mail<input name="email" type="email" autocomplete="username" required></label><label class="flex-field">Passwort<input name="password" type="password" minlength="'+(reg?'12':'6')+'" required autocomplete="'+(reg?'new-password':'current-password')+'"></label>'+(reg?'<p class="sub">Verwende mindestens 12 Zeichen und ein eigenes Passwort.</p>':'')+'<button class="primary full">'+(reg?'Registrieren':'Anmelden')+'</button>'+btn(reg?'login':'register',reg?'Ich habe ein Konto':'Konto erstellen','text-btn full')+(!reg?btn('resetpassword','Passwort vergessen','text-btn full'):'')+'</form>'+btn('account','Zurück zum Konto','secondary full'))}
+function linkPassword(){modal('E-Mail-Anmeldung einrichten','<p class="sub">Verknüpfe ein Passwort mit deinem bestehenden Google-Konto. Deine Trainings bleiben erhalten.</p><form id="authform" data-mode="link"><label class="flex-field">E-Mail<input name="email" type="email" autocomplete="username" value="'+esc(account.email)+'" readonly></label><label class="flex-field">Neues Passwort<input name="password" type="password" minlength="12" autocomplete="new-password" required></label><button class="primary full">Passwort einrichten</button></form>'+btn('account','Zurück zum Konto','secondary full'))}
 function pick(d){modal('Training auswählen',state.plans.length?'<div class="card">'+state.plans.map(p=>row(p,'manual',d+'|'+p.id)).join('')+'</div>':btn('new','Trainingstag erstellen','primary full'))}
 function modExercise(i){
  const s=state.sessions.find(x=>x.sid===sessionId),e=i===''?null:s.exercises[Number(i)]
@@ -168,11 +175,18 @@ document.addEventListener('click',async e=>{
  case 'allowday':delete state.days[v];changed('Tag freigegeben');break
  case 'off':state.days[v]=[];changed('Tag freigehalten');break
  case 'reset':delete state.days[v];changed('Standardzeiten übernommen');break
+ case 'account':accountHub();break
  case 'login':login();break
+ case 'linkpassword':linkPassword();break
+ case 'verifyemail':case 'refreshaccount':case 'accountreset':{
+  b.disabled=true
+  try{await accountAction(a==='verifyemail'?'verify':a==='refreshaccount'?'refresh':'accountReset');accountHub();notify(a==='verifyemail'?'Bestätigungs-E-Mail gesendet':a==='accountreset'?'Prüfe dein E-Mail-Postfach':account.verified?'E-Mail bestätigt':'E-Mail noch nicht bestätigt')}
+  catch(err){fail(err.message);b.disabled=false}break}
+
  case 'register':login(true);break
  case 'google':try{await accountAction('google');close()}catch(err){fail(err.message)}break
  case 'logout':try{if(calendarStatus.connected){await calendarApi('disconnect');calendarStatus={connected:false};state.busy={};persist(false)}await accountAction('logout');close()}catch(err){fail(err.message)}break
- case 'resetpassword':try{await accountAction('resetPassword',$('#authform').elements.email.value);notify('Prüfe dein E-Mail-Postfach')}catch(err){fail(err.message)}break
+ case 'resetpassword':{const email=$('#authform').elements.email;if(!email.reportValidity())break;b.disabled=true;try{await accountAction('resetPassword',email.value);notify('Prüfe dein E-Mail-Postfach')}catch(err){fail(err.message)}finally{b.disabled=false}break}
  case 'apple':apple();break
  case 'sync':close();await syncCalendar(true);notify(calendarStatus.message);break
  case 'disconnect':if(confirm('iCloud-Verbindung trennen? Bestehende Kalendereinträge bleiben erhalten.')){try{await calendarApi('disconnect');calendarStatus={connected:false};state.busy={};changed()}catch(err){fail(err.message)}}break
@@ -192,7 +206,7 @@ document.addEventListener('submit',async e=>{
  if(f.id==='sessionexercise'){const ex={name:d.get('title').trim(),sets:Number(d.get('sets')),kind:'strength',checks:Array(Number(d.get('sets'))).fill(false)};if(!ex.name)return fail('Bitte einen Namen eingeben.');const s=current(),i=f.dataset.index;if(i==='')s.exercises.push(ex);else {const old=s.exercises[Number(i)];s.exercises[Number(i)]=old.kind==='cardio'?{...ex,kind:'cardio',minutes:old.minutes,sets:1,checks:[false]}:ex}changed()}
  if(f.id==='authform'||f.id==='appleform'){
   const b=f.querySelector('button[type=submit],button');b.disabled=true
-  try{if(f.id==='authform'){await accountAction(f.dataset.mode,d.get('email'),d.get('password'));close()}
+  try{if(f.id==='authform'){await accountAction(f.dataset.mode,d.get('email'),d.get('password'));if(f.dataset.mode==='link')accountHub();else close()}
   else {const r=await calendarApi('connect',{email:d.get('email'),password:d.get('password')});calendarStatus={connected:true,write:r.write};close();await syncCalendar(true);render();notify(calendarStatus.message||'Kalender verbunden')}}
   catch(err){fail(err.message);b.disabled=false}
  }
