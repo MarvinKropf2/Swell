@@ -10,3 +10,16 @@ test('Kraft und Cardio können an einem Tag in getrennte Zeitfenster fallen',()=
 test('Verpasstes Training bleibt in der Vergangenheit und wird nicht erneut eingeplant',()=>{const a=s();let old=planWeek(a,week,now).items;a.weeks[week]=old;let first=old[0];let next=planWeek(a,week,new Date('2026-12-23T12:00:00')).items;assert.equal(next.filter(x=>x.id===first.id).length,1);assert.equal(next.find(x=>x.id===first.id).day,first.day)})
 test('Muskelgruppen erhalten Erholung',()=>{const a=s();a.plans=[p('1','strength','Arme'),p('2','strength','Arme'),p('3','strength','Arme')];const days=planWeek(a,week,now).items.map(x=>Number(x.day.slice(-2)));assert(days[1]-days[0]>=2&&days[2]-days[1]>=2)})
 test('Alte Vorlagen und Checklisten werden migriert',()=>{const a=migrate({plans:[{id:'a',name:'A',type:'strength',count:2,exercises:['Test']}],sessions:[{id:'a',name:'A',type:'strength',day:week,exercises:['Test'],checked:[0],done:true}]});assert.equal(a.plans.length,2);assert.deepEqual(a.sessions[0].exercises[0].checks,[true])})
+
+test('Freie Tage werden Schichttagen vorgezogen',()=>{
+ const a=s();a.plans=[p('A'),p('B'),p('C')];
+ for(const day of ['21','22','23','24'])a.busy['2026-12-'+day]=[{start:540,end:1020},{start:1080,end:1380}]
+ const result=planWeek(a,week,now);
+ assert.deepEqual(result.items.map(x=>x.day),['2026-12-25','2026-12-26','2026-12-27'])
+ assert.equal(result.missing.length,0)
+})
+test('Neue Schicht verschiebt vorgeschlagenen Trainingstag',()=>{
+ const a=s();a.plans=[p('A')];const before=planWeek(a,week,now).items[0].day;
+ a.busy[before]=[{start:480,end:1260}];a.weeks[week]=[{...a.plans[0],day:before}];
+ assert.notEqual(planWeek(a,week,now).items[0].day,before)
+})

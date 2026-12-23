@@ -79,7 +79,16 @@ async function writeEvents(auth,body,start,end){
  const target=allowed(auth.writeCal);if(!target.pathname.endsWith('/'))target.pathname+='/'
  const recordsList=await records(auth,{url:target},start,end),wanted=new Set()
  for(const e of body.events){
-  if(!dateOk(e.day)||e.day<body.from||e.day>=body.to||typeof e.id!=='string'||e.id.length>120||typeof e.name!=='string'||e.name.length>100||!Array.isArray(e.parts)||e.parts.length>2)throw fail('Ungültiger Trainingstermin.')
+  if(!dateOk(e.day)||e.day<body.from||e.day>=body.to||typeof e.id!=='string'||e.id.length>120||typeof e.name!=='string'||e.name.length>100||(e.allDay!==true&&(!Array.isArray(e.parts)||e.parts.length>2)))throw fail('Ungültiger Trainingstermin.')
+  if(e.allDay===true){
+   const id='swellflex-'+crypto.createHash('sha256').update(e.id+'|'+e.day+'|0').digest('hex').slice(0,32),url=new URL(id+'.ics',target).toString();wanted.add(id)
+   const title=icsText(e.name),startDay=compact(e.day),endDay=compact(nextDay(e.day))
+   const existing=recordsList.find(x=>x.fields.some(f=>f.UID?.value===id))
+   if(existing?.fields.some(f=>f.UID?.value===id&&f.DTSTART?.value===startDay&&f.DTEND?.value===endDay&&f.SUMMARY?.value===title&&f.TRANSP?.value==='TRANSPARENT'))continue
+   const data=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Swellflex//Training//DE','BEGIN:VEVENT','UID:'+id,'DTSTAMP:'+stamp(Date.now()),'DTSTART;VALUE=DATE:'+startDay,'DTEND;VALUE=DATE:'+endDay,'TRANSP:TRANSPARENT','SUMMARY:'+title,'END:VEVENT','END:VCALENDAR',''].join('\r\n')
+   await dav(auth,url,'PUT',data,'0',existing?{}:{'If-None-Match':'*'})
+   continue
+  }
   for(const [index,r] of e.parts.entries()){
    if(!Number.isInteger(r.start)||!Number.isInteger(r.end)||r.start<0||r.end>1440||r.end<=r.start)throw fail('Ungültige Trainingszeit.')
    const id='swellflex-'+crypto.createHash('sha256').update(e.id+'|'+e.day+'|'+index).digest('hex').slice(0,32),url=new URL(id+'.ics',target).toString();wanted.add(id)
@@ -92,7 +101,7 @@ async function writeEvents(auth,body,start,end){
   }
  }
  for(const record of recordsList){const field=record.fields[0],id=field?.UID?.value,ms=parseTime(field?.DTSTART,body.zone)
-  if(record.url&&/^swellflex-[a-f0-9]{32}$/.test(id||'')&&!wanted.has(id)&&ms>Date.now()&&record.url===new URL(id+'.ics',target).toString())await dav(auth,record.url,'DELETE')
+  if(record.url&&/^swellflex-[a-f0-9]{32}$/.test(id||'')&&!wanted.has(id)&&(ms>Date.now()||(field?.DTSTART?.value.length===8&&field.DTSTART.value>=compact(parts(Date.now(),body.zone).year+'-'+parts(Date.now(),body.zone).month+'-'+parts(Date.now(),body.zone).day)))&&record.url===new URL(id+'.ics',target).toString())await dav(auth,record.url,'DELETE')
  }
 }
 module.exports=async(req,res)=>{

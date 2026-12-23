@@ -1,6 +1,6 @@
 import {key,date,add,monday,clock,mins,timeOf,availability} from './planner.mjs'
 import {planWeek,migrate,duration,label} from './weekly.mjs'
-import {connect,saveCloud,accountAction} from './cloud.mjs?v=3'
+import {connect,saveCloud,accountAction} from './cloud.mjs?v=4'
 const $=s=>document.querySelector(s), icon=id=>'<svg aria-hidden="true"><use href="#'+id+'"/></svg>', esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const today=()=>key(new Date()), uid=()=>crypto.randomUUID(), fmt=(d,opt={weekday:'long',day:'numeric',month:'long'})=>date(d).toLocaleDateString('de-CH',opt), short=d=>fmt(d,{day:'numeric',month:'short'}), times=r=>clock(r.start)+'–'+clock(r.end)
 const blank=()=>({schema:2,plans:[],sessions:[],hours:[{start:480,end:1260}],days:{},busy:{},weeks:{},updated:0})
@@ -31,12 +31,12 @@ function daySummary(d){
  if(!entries.length)h+='<h3 class="daytitle">Ruhetag</h3><p class="sub">Kein Training geplant.</p>'
  for(const s of entries){
   const missed=!s.sid&&d<today()
-  h+='<div style="margin-top:10px"><div class="between"><h3 class="daytitle">'+esc(s.name)+'</h3><span class="mini-count">'+s.exercises.length+' Übungen</span></div><p class="sub">'+(s.done?'Training gespeichert':missed?'Training verpasst':s.parts?.map(times).join(' · ')||times(s))+'</p>'
+  h+='<div style="margin-top:10px"><div class="between"><h3 class="daytitle">'+esc(s.name)+'</h3><span class="mini-count">'+s.exercises.length+' Übungen</span></div><p class="sub">'+(s.done?'Training gespeichert':missed?'Training verpasst':'Empfohlener Trainingstag · ca. '+duration(s)+' Min.')+'</p>'
   if(s.done||s.sid)h+=btn(s.done?'saved':'resume',s.done?'Ansehen':'Training fortsetzen '+icon('arrow'),'secondary full',s.sid)
   else h+='<div class="day-start-actions">'+(d<=today()?btn('start','Training starten '+icon('arrow'),'primary',d+'|'+s.id):'')+btn('inspect','Ansehen','secondary',d+'|'+s.id)+'</div>'
   h+='</div>'
  }
- h+='<div class="flex-editor-actions">'+btn('hours','Zeiten ändern','text-btn',d)+(d<=today()?btn('choose','Anderes Training','text-btn',d):'')+'</div>'
+ h+='<div class="flex-editor-actions">'+(d>=today()?btn(state.days[d]?.length===0?'allowday':'blockday',state.days[d]?.length===0?'Tag freigeben':'Tag freihalten','text-btn',d):'')+(d<=today()?btn('choose','Anderes Training','text-btn',d):'')+'</div>'
  if(busy.length)h+='<p class="sub">Kalender belegt · '+busy.map(times).join(' · ')+'</p>'
  return h+'</div>'
 }
@@ -110,7 +110,7 @@ const calendarApi=async(action,body={})=>{
 }
 function apple(){
  const connected=calendarStatus.connected
- modal('Apple Kalender',connected?'<div class="card"><h3>iCloud verbunden</h3><p class="sub">'+esc(calendarStatus.message||'Deine iCloud-Kalender werden beim Öffnen und regelmässig während der Nutzung aktualisiert.')+'</p>'+btn('sync','Jetzt synchronisieren','primary full')+btn('disconnect','Verbindung trennen','secondary full')+'</div><div class="card"><h3>Trainings in Apple Kalender</h3><p class="sub">Ein eigener Kalender «Swellflex» wird erstellt. Nur dessen App-Termine werden aktualisiert.</p>'+btn('writecal',calendarStatus.write?'Automatische Einträge deaktivieren':'Automatische Einträge aktivieren','secondary full')+'</div>':'<p class="sub">Verbinde deine iCloud-Kalender einmalig. Erstelle dazu ein App-spezifisches Passwort in deinem <a href="https://account.apple.com" target="_blank" rel="noopener">Apple Account</a> unter Anmeldung und Sicherheit. Dein normales Apple Passwort wird nicht benötigt.</p><form id="appleform"><label class="flex-field">Apple Account E-Mail<input type="email" name="email" required autocomplete="username"></label><label class="flex-field">App-spezifisches Passwort<input type="password" name="password" required autocomplete="new-password" placeholder="xxxx-xxxx-xxxx-xxxx"></label><button class="primary full">Kalender verbinden</button></form><p class="sub">Die Verbindung wird verschlüsselt gespeichert. Nur belegte Zeiten werden an Swellflex übergeben. Kalender, die nicht in iCloud liegen, können nicht gelesen werden.</p>')
+ modal('Apple Kalender',connected?'<div class="card"><h3>iCloud verbunden</h3><p class="sub">'+esc(calendarStatus.message||'Deine iCloud-Kalender werden beim Öffnen und während der Nutzung jede Minute aktualisiert.')+'</p>'+btn('sync','Jetzt synchronisieren','primary full')+btn('disconnect','Verbindung trennen','secondary full')+'</div><div class="card"><h3>Trainings in Apple Kalender</h3><p class="sub">Ein eigener Kalender «Swellflex» wird erstellt. Empfohlene Trainingstage werden als ganztägige, nicht blockierende Einträge gespeichert.</p>'+btn('writecal',calendarStatus.write?'Automatische Einträge deaktivieren':'Automatische Einträge aktivieren','secondary full')+'</div>':'<p class="sub">Verbinde deine iCloud-Kalender einmalig. Erstelle dazu ein App-spezifisches Passwort in deinem <a href="https://account.apple.com" target="_blank" rel="noopener">Apple Account</a> unter Anmeldung und Sicherheit. Dein normales Apple Passwort wird nicht benötigt.</p><form id="appleform"><label class="flex-field">Apple Account E-Mail<input type="email" name="email" required autocomplete="username"></label><label class="flex-field">App-spezifisches Passwort<input type="password" name="password" required autocomplete="new-password" placeholder="xxxx-xxxx-xxxx-xxxx"></label><button class="primary full">Kalender verbinden</button></form><p class="sub">Die Verbindung wird verschlüsselt gespeichert. Nur belegte Zeiten werden an Swellflex übergeben. Kalender, die nicht in iCloud liegen, können nicht gelesen werden.</p>')
 }
 async function syncCalendar(force=false){
  if(syncing||(!force&&!calendarStatus.connected))return
@@ -123,8 +123,8 @@ async function syncCalendar(force=false){
   if(!$('#modal').innerHTML&&sub!=='editor'&&sub!=='session')render()
   if(r.write){
    weekCache.clear();
-   const items=[0,7,14,21].flatMap(offset=>getWeek(add(from,offset)).items).filter(s=>s.day>=today()&&!s.done&&!s.sid)
-   await calendarApi('write',{from:today(),to:add(from,28),events:items.map(s=>({id:s.id,day:s.day,name:s.name,parts:s.parts||[{start:s.start,end:s.end}]})),zone:Intl.DateTimeFormat().resolvedOptions().timeZone})
+   const items=[0,7,14,21].flatMap(offset=>getWeek(add(from,offset)).items).filter(s=>s.day>=today())
+   await calendarApi('write',{from:today(),to:add(from,28),events:items.map(s=>({id:s.id,day:s.day,name:s.name,allDay:true})),zone:Intl.DateTimeFormat().resolvedOptions().timeZone})
   }
  }catch(e){calendarStatus.message=e.message;if(force)notify(e.message);if(sub!=='editor'&&sub!=='session'&&!$('#modal').innerHTML)render()}
  finally{syncing=false}
@@ -164,6 +164,8 @@ document.addEventListener('click',async e=>{
  case 'reopen':current().done=false;persist();view('training','session');break
  case 'discard':if(confirm('Dieses offene Training verwerfen?')){state.sessions=state.sessions.filter(s=>s.sid!==sessionId);persist();view('training');void syncCalendar()}break
  case 'hours':hours(v);break
+ case 'blockday':state.days[v]=[];changed('Tag freigehalten');break
+ case 'allowday':delete state.days[v];changed('Tag freigegeben');break
  case 'off':state.days[v]=[];changed('Tag freigehalten');break
  case 'reset':delete state.days[v];changed('Standardzeiten übernommen');break
  case 'login':login();break
@@ -201,6 +203,8 @@ connect((info,remote)=>{
  else{account=info;const migrated=migrate(remote);if(migrated&&migrated.updated>state.updated){state={...migrated,busy:state.busy};localStorage.setItem(sk(),JSON.stringify(state));if(sub!=='editor'&&!$('#modal').innerHTML)render()}if($('#syncStatus'))$('#syncStatus').textContent=info.status}
 })
 calendarApi('status').then(r=>{calendarStatus=r;if(r.connected)void syncCalendar();}).catch(()=>{})
-setInterval(()=>{if(!document.hidden)void syncCalendar()},300000)
+setInterval(()=>{if(!document.hidden)void syncCalendar()},60000)
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(sub!=='editor'&&sub!=='session'&&!$('#modal').innerHTML)render();void syncCalendar()}})
+window.addEventListener('focus',()=>{if(!document.hidden)void syncCalendar()})
+window.addEventListener('online',()=>void syncCalendar())
 if('serviceWorker'in navigator)navigator.serviceWorker.register('/flex/worker.js',{scope:'/flex',updateViaCache:'none'}).catch(()=>{})

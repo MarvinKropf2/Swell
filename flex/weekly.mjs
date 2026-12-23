@@ -11,7 +11,8 @@ export function migrate(s) {
 const groups = p=>p.groups?.length?p.groups:[p.type==='cardio'?'cardio':p.id]
 const diff=(a,b)=>Math.round((date(a)-date(b))/86400000)
 export function slots(state,p,day,now) {
- let possible=availability(state,day).filter(r=>r.end>r.start)
+ const earliest=day===key(now)?timeOf(now):0
+ let possible=availability(state,day).map(r=>({start:Math.max(r.start,earliest),end:r.end})).filter(r=>r.end>r.start)
  const strength=p.exercises.filter(e=>e.kind!=='cardio'),cardio=p.exercises.filter(e=>e.kind==='cardio')
  const total=duration(p)
  if(p.type==='mixed' && strength.length && cardio.length) {
@@ -43,15 +44,18 @@ export function planWeek(state,week,now=new Date()) {
      next.push(path)
      for(const {p,parts} of opts) {
        if(path.used.has(p.id))continue
-       let score=1000-i*.1
+       let score=10000-i*.1
        const previous=[...history,...locked.filter(s=>s.done),...path.items].filter(s=>s.day<day)
        for(const s of previous){
          const gap=diff(day,s.day)
          if(gap===1&&s.type!=='cardio'&&p.type!=='cardio')score-=12
          if(gap<3&&groups(p).some(g=>groups(s).includes(g)))score-=(3-gap)*36
        }
-       const free=availability(state,day).reduce((n,r)=>n+Math.max(0,r.end-r.start),0)
-       score+=Math.min(10,Math.max(0,free-duration(p))/60)
+       const freeRanges=availability(state,day).map(r=>({start:Math.max(r.start,day===today?timeOf(now):0),end:r.end})).filter(r=>r.end>r.start)
+       const free=freeRanges.reduce((n,r)=>n+r.end-r.start,0)
+       const longest=Math.max(0,...freeRanges.map(r=>r.end-r.start))
+       // Prefer genuinely free days over fitting a session into a short gap between shifts.
+       score+=Math.min(14,free/60)*14+Math.min(12,longest/60)*4
        next.push({items:[...path.items,{...p,day,start:parts[0].start,end:parts.at(-1).end,parts}],used:new Set([...path.used,p.id]),score:path.score+score})
      }
    }

@@ -35,6 +35,8 @@ test('iCloud discovery, cookie encryption, read, write and disconnect using mock
   assert.equal((await call({action:'enable',enabled:true})).body.write,true)
   assert.equal((await call({action:'write',...range,events:[{id:'x',name:'Kraft',day:'2026-12-24',parts:[{start:600,end:660}]}]})).body.ok,true)
   assert(writes[0].includes('DTSTART:20261224T090000Z'))
+  assert.equal((await call({action:'write',...range,events:[{id:'day',name:'Gym',day:'2026-12-25',allDay:true}]})).body.ok,true)
+  assert(writes[1].includes('DTSTART;VALUE=DATE:20261225')&&writes[1].includes('TRANSP:TRANSPARENT'))
   assert.equal((await call({action:'status'},'https://other.example')).code,403)
   await call({action:'disconnect'});assert.equal((await call({action:'status'})).body.connected,false)
  }finally{global.fetch=original}
