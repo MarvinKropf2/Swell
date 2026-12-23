@@ -22,7 +22,7 @@ async function start() {
   const [app,a,f]=await Promise.all(['app','auth','firestore'].map(name=>import(base+'firebase-'+name+'.js')))
   const instance=app.initializeApp(window.SWELL_FIREBASE_CONFIG,'swell-flex')
   api=f
-  try {db=f.initializeFirestore(instance,{localCache:f.persistentLocalCache({tabManager:f.persistentMultipleTabManager()})})}
+  try {db=f.initializeFirestore(instance,{localCache:f.memoryLocalCache()})}
   catch {db=f.getFirestore(instance)}
   auth=a.getAuth(instance)
   a.onAuthStateChanged(auth,user=>{

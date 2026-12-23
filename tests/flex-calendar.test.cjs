@@ -8,7 +8,7 @@ process.env.SWELL_FLEX_CALENDAR_KEY='ab'.repeat(32)
 let token='',write=false,writes=[]
 async function call(body,origin='https://swell-zeta-six.vercel.app'){
  const req={method:'POST',body,headers:{'content-type':'application/json',origin,host:'swell-zeta-six.vercel.app',cookie:token}}
- const out={code:200,status(n){this.code=n;return this},setHeader(k,v){if(k==='Set-Cookie')token=v.split(';')[0]},json(b){this.body=b;return this}}
+ const out={code:200,status(n){this.code=n;return this},setHeader(k,v){if(k==='Set-Cookie')token=(Array.isArray(v)?v[0]:v).split(';')[0]},json(b){this.body=b;return this}}
  await handle(req,out);return out
 }
 test('iCloud discovery, cookie encryption, read, write and disconnect using mock CalDAV',async()=>{
@@ -36,6 +36,9 @@ test('iCloud discovery, cookie encryption, read, write and disconnect using mock
   assert.equal((await call({action:'write',...range,events:[{id:'x',name:'Kraft',day:'2026-12-24',parts:[{start:600,end:660}]}]})).body.ok,true)
   assert(writes[0].includes('DTSTART:20261224T090000Z'))
   assert.equal((await call({action:'status'},'https://other.example')).code,403)
+  assert.equal((await call({action:'status'},'')).code,403)
+  assert.equal((await call({action:'status',padding:'a'.repeat(100000)})).code,413)
+  const valid=token;token=valid.slice(0,-4)+'aaaa';assert.equal((await call({action:'status'})).body.connected,false);token=valid
   await call({action:'disconnect'});assert.equal((await call({action:'status'})).body.connected,false)
  }finally{global.fetch=original}
 })

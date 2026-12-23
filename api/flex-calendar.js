@@ -1,5 +1,9 @@
 const crypto=require('node:crypto')
-const COOKIE='swell_flex_calendar'
+const COOKIE='__Secure-swell_flex_calendar_v2'
+const OLD_COOKIE='swell_flex_calendar'
+const TTL=30*86400000
+const MAX_BODY=96*1024
+const MAX_RESPONSE=8_000_000
 const ROOT='https://caldav.icloud.com/'
 const NS='xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"'
 const xml=(tag,inner)=>'<?xml version="1.0" encoding="UTF-8"?><'+tag+' '+NS+'>'+inner+'</'+tag+'>'
@@ -13,8 +17,8 @@ const fail=(message,status=400)=>Object.assign(new Error(message),{status})
 function allowed(raw,base=ROOT){const u=new URL(raw,base);if(u.protocol!=='https:'||! /^(?:p\d+-)?caldav\.icloud\.com$/i.test(u.hostname)||u.port||u.username||u.password)throw fail('Ungültiger iCloud Kalender-Endpunkt.');return u}
 function key(){const k=process.env.SWELL_FLEX_CALENDAR_KEY;if(!k||! /^[a-f0-9]{64}$/i.test(k))throw fail('Kalenderdienst noch nicht eingerichtet.',503);return Buffer.from(k,'hex')}
 function seal(data){const iv=crypto.randomBytes(12),c=crypto.createCipheriv('aes-256-gcm',key(),iv),payload=Buffer.concat([c.update(JSON.stringify(data)),c.final()]);return Buffer.concat([iv,c.getAuthTag(),payload]).toString('base64url')}
-function open(req){const raw=(req.headers.cookie||'').split(/;\s*/).find(s=>s.startsWith(COOKIE+'='))?.split('=')[1];if(!raw)return null;try{const b=Buffer.from(raw,'base64url'),d=crypto.createDecipheriv('aes-256-gcm',key(),b.subarray(0,12));d.setAuthTag(b.subarray(12,28));const obj=JSON.parse(Buffer.concat([d.update(b.subarray(28)),d.final()]));return obj.expires>Date.now()?obj:null}catch{return null}}
-function cookie(res,data){res.setHeader('Set-Cookie',COOKIE+'='+(data?seal({...data,expires:Date.now()+180*86400000}):'')+'; Path=/api/flex-calendar; HttpOnly; Secure; SameSite=Strict; Max-Age='+(data?15552000:0))}
+function open(req){const raw=(req.headers.cookie||'').split(/;\s*/).find(s=>s.startsWith(COOKIE+'='))?.split('=')[1];if(!raw||raw.length>3500)return null;try{const b=Buffer.from(raw,'base64url'),d=crypto.createDecipheriv('aes-256-gcm',key(),b.subarray(0,12));d.setAuthTag(b.subarray(12,28));const obj=JSON.parse(Buffer.concat([d.update(b.subarray(28)),d.final()]));return obj.expires>Date.now()?obj:null}catch{return null}}
+function cookie(res,data){res.setHeader('Set-Cookie',[COOKIE+'='+(data?seal({...data,expires:Date.now()+TTL}):'')+'; Path=/api/flex-calendar; HttpOnly; Secure; SameSite=Strict; Max-Age='+(data?TTL/1000:0),OLD_COOKIE+'=; Path=/api/flex-calendar; HttpOnly; Secure; SameSite=Strict; Max-Age=0'])}
 async function dav(auth,url,method,body='',depth='0',extra={}){
  let u=allowed(url)
  for(let i=0;i<4;i++){
@@ -22,7 +26,7 @@ async function dav(auth,url,method,body='',depth='0',extra={}){
   if([301,302,307,308].includes(response.status)){u=allowed(response.headers.get('location'),u);continue}
   if(response.status===401||response.status===403)throw fail('Apple hat den Kalenderzugriff abgelehnt. Prüfe dein App-spezifisches Passwort und die Kalenderfreigabe.',401)
   if(!response.ok&&!(method==='DELETE'&&response.status===404))throw fail('iCloud Kalender antwortet mit Status '+response.status+'.',502)
-  const content=await response.text();if(content.length>8000000)throw fail('Zu viele Kalenderdaten.',502)
+  const chunks=[];let size=0;const reader=response.body?.getReader();if(reader){try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>MAX_RESPONSE){await reader.cancel();throw fail('Zu viele Kalenderdaten.',502)}chunks.push(value)}}finally{reader.releaseLock()}}const content=Buffer.concat(chunks).toString('utf8')
   return {url:u.toString(),body:content}
  }
  throw fail('iCloud Weiterleitung fehlgeschlagen.',502)
@@ -97,9 +101,16 @@ async function writeEvents(auth,body,start,end){
 }
 module.exports=async(req,res)=>{
  res.setHeader('Cache-Control','no-store')
- if(req.method!=='POST'||req.headers['content-type']?.split(';')[0]!=='application/json'||req.headers['sec-fetch-site']==='cross-site'||(req.headers.origin&&req.headers.origin!=='https://swell-zeta-six.vercel.app'&&req.headers.origin!=='https://'+req.headers.host)){res.status(403).json({error:'Anfrage nicht erlaubt.'});return}
+ const origin='https://swell-zeta-six.vercel.app'
+ const preview=process.env.VERCEL_URL?'https://'+process.env.VERCEL_URL:null
+ const allowedOrigins=[origin,preview].filter(Boolean)
+ if(req.method!=='POST'||req.headers['content-type']?.split(';')[0]!=='application/json'||req.headers['sec-fetch-site']==='cross-site'||!allowedOrigins.includes(req.headers.origin)){res.status(403).json({error:'Anfrage nicht erlaubt.'});return}
  try{
-  const b=typeof req.body==='string'?JSON.parse(req.body):req.body||{},action=b.action
+  const raw=typeof req.body==='string'?req.body:JSON.stringify(req.body??{})
+  if(Buffer.byteLength(raw)>MAX_BODY)throw fail('Anfrage zu gross.',413)
+  let b;try{b=JSON.parse(raw)}catch{throw fail('Ungültige Anfrage.')}
+  if(!b||typeof b!=='object'||Array.isArray(b))throw fail('Ungültige Anfrage.')
+  const action=b.action
   let auth=open(req)
   if(action==='status')return res.json({connected:!!auth,write:!!auth?.writeCal})
   if(action==='disconnect'){cookie(res,null);return res.json({connected:false})}
@@ -122,7 +133,8 @@ module.exports=async(req,res)=>{
   if(action==='sync'){
    const cals=(await calendars(auth)).filter(c=>c.url!==auth.writeCal&&!c.url.includes('/swellflex-training/'))
    const busy={}
-   const results=await Promise.all(cals.map(c=>records(auth,c,start,end)))
+   if(cals.length>80)throw fail('Zu viele iCloud-Kalender.',422)
+   const results=[];for(let i=0;i<cals.length;i+=4)results.push(...await Promise.all(cals.slice(i,i+4).map(c=>records(auth,c,start,end))))
    for(const result of results.flat())for(const field of result.fields){
     if(field.TRANSP?.value==='TRANSPARENT'||field.STATUS?.value==='CANCELLED'||field.UID?.value?.startsWith('swellflex-'))continue
     const a=parseTime(field.DTSTART,b.zone),end=parseTime(field.DTEND,b.zone)
