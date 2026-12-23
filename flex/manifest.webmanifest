@@ -1,12 +1,1 @@
-{
-  "name":"SWELL · Trainingsplan",
-  "short_name":"SWELL",
-  "lang":"de-CH",
-  "id":"/flex",
-  "start_url":"/flex",
-  "scope":"/flex",
-  "display":"standalone",
-  "background_color":"#14131a",
-  "theme_color":"#14131a",
-  "icons":[{"src":"/flex/icon.png","sizes":"512x512","type":"image/png","purpose":"any maskable"}]
-}
+{"name":"Swellflex","short_name":"Swellflex","lang":"de-CH","id":"/flex","start_url":"/flex","scope":"/flex","display":"standalone","background_color":"#101513","theme_color":"#101513","icons":[{"src":"/icons/swell-icon-192.png","sizes":"192x192","type":"image/png","purpose":"any"},{"src":"/icons/swell-icon-512.png","sizes":"512x512","type":"image/png","purpose":"any"}]}

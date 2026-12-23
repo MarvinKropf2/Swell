@@ -1,7 +1,7 @@
-const CACHE='swell-flex-v1'
-const files=['/flex','/flex/style.css?v=1','/flex/app.mjs?v=1','/flex/sea.svg',
-  '/flex/planner.mjs?v=1','/flex/calendar.mjs?v=1','/flex/cloud.mjs?v=1',
-  '/flex/manifest.webmanifest','/flex/icon.png','/flex/icon.svg','/firebase-config.js']
+const CACHE='swell-flex-v2'
+const files=['/flex','/flex/style.css?v=2','/flex/app.mjs?v=2','/flex/weekly.mjs',
+  '/flex/planner.mjs','/flex/cloud.mjs',
+  '/flex/manifest.webmanifest','/icons/swell-icon-192.png','/icons/swell-icon-512.png','/icons/apple-touch-icon.png','/icons/swell-icon.svg','/firebase-config.js']
 self.addEventListener('install',event=>{
   event.waitUntil(caches.open(CACHE).then(c=>c.addAll(files)).then(()=>self.skipWaiting()))
 })

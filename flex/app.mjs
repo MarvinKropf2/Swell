@@ -1,411 +1,205 @@
-import {key, date, add, monday, clock, mins, timeOf, schedule, availability, intersects} from './planner.mjs?v=1'
-import {calendar, parseBusy} from './calendar.mjs?v=1'
-import {connect, saveCloud, accountAction} from './cloud.mjs?v=1'
-
-const $ = s => document.querySelector(s)
-const main = $('#main'), sheet = $('dialog')
-const icon = id => `<svg aria-hidden="true"><use href="#${id}"/></svg>`
-const esc = s => String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
-const today = () => key(new Date())
-const fmt = (day,options={weekday:'long',day:'numeric',month:'long'}) => date(day).toLocaleDateString('de-CH',options)
-const short = day => fmt(day,{day:'numeric',month:'short'})
-const weekday = day => ['So','Mo','Di','Mi','Do','Fr','Sa'][date(day).getDay()]
-const times = r => clock(r.start)+'–'+clock(r.end)
-const freeText = ranges => ranges.length ? ranges.map(times).join(' · ') : 'Kein Zeitfenster'
-const kind = p => p.type==='cardio'?'Cardio':'Kraft'
-const uid = () => crypto.randomUUID()
-const groups = ['Beine','Po','Rücken','Brust','Schultern','Arme','Bauch']
-const tabs = {home:['home','Heute'],week:['calendar','Woche'],plans:['weight','Trainings']}
-const blank = () => ({plans:[],sessions:[],hours:[{start:480,end:1260}],days:{},busy:{},updated:0})
-let account = {uid:'',status:'Auf diesem Gerät'}, page='home', week=monday(today())
-let result, selected, toastTimer, lastDay=today()
-const storageKey = () => 'swell.flex.v1.'+(account.uid||'local')
-function read() {
-  try { return JSON.parse(localStorage.getItem(storageKey())) || blank() }
-  catch { return blank() }
+import {key,date,add,monday,clock,mins,timeOf,availability} from './planner.mjs'
+import {planWeek,migrate,duration,label} from './weekly.mjs'
+import {connect,saveCloud,accountAction} from './cloud.mjs'
+const $=s=>document.querySelector(s), icon=id=>'<svg aria-hidden="true"><use href="#'+id+'"/></svg>', esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
+const today=()=>key(new Date()), uid=()=>crypto.randomUUID(), fmt=(d,opt={weekday:'long',day:'numeric',month:'long'})=>date(d).toLocaleDateString('de-CH',opt), short=d=>fmt(d,{day:'numeric',month:'short'}), times=r=>clock(r.start)+'–'+clock(r.end)
+const blank=()=>({schema:2,plans:[],sessions:[],hours:[{start:480,end:1260}],days:{},busy:{},weeks:{},updated:0})
+let account={uid:'',status:'Lokal gespeichert'},state,tab='home',sub='',selectedDay=today(),week=monday(today()),month=0,sessionId='',timer,editing=null,calendarStatus={connected:false},syncing=false
+const sk=()=> 'swell.flex.v1.'+(account.uid||'local')
+function read(){try{return migrate(JSON.parse(localStorage.getItem(sk())))||blank()}catch{return blank()}}
+state=read()
+const btn=(action,text,cls='secondary',value='')=>'<button type="button" class="'+cls+'" data-action="'+action+'" data-value="'+esc(value)+'">'+text+'</button>'
+const header=(k,t)=>'<div class="eyebrow">'+esc(k)+'</div><h1>'+esc(t)+'</h1>'
+const section=(t,r='')=>'<div class="section"><h2>'+esc(t)+'</h2>'+r+'</div>'
+const weekDays=w=>Array.from({length:7},(_,i)=>add(w,i))
+let weekCache=new Map();const getWeek=w=>{if(!weekCache.has(w))weekCache.set(w,planWeek(state,w));return weekCache.get(w)}
+const listDay=d=>getWeek(monday(d)).items.filter(x=>x.day===d)
+function notify(t){const el=$('#flex-toast');el.textContent=t;el.hidden=false;clearTimeout(timer);timer=setTimeout(()=>el.hidden=true,3000)}
+function persist(cloud=true){weekCache.clear();state.updated=Date.now();try{localStorage.setItem(sk(),JSON.stringify(state))}catch{notify('Speicher voll')}if(cloud&&account.uid)saveCloud(state)}
+function freeze(){const w=monday(today()), prior=state.weeks[w]||[], next=getWeek(w).items.filter(x=>!x.sid);if(JSON.stringify(prior)!==JSON.stringify(next)){state.weeks[w]=next;persist()}}
+function view(t,s=''){tab=t;sub=s;close();render();window.scrollTo(0,0)}
+function modal(title,body){$('#modal').innerHTML='<div class="editor-modal"><div class="sheet" role="dialog" aria-modal="true"><div class="sheet-top"><span class="tiny">SWELLFLEX</span>'+btn('close',icon('close'),'icon-btn')+'</div><h2>'+esc(title)+'</h2><div class="flex-stack" style="margin-top:15px">'+body+'<p class="flex-error" role="alert" hidden></p></div></div></div>';document.body.style.overflow='hidden'}
+function close(){$('#modal').innerHTML='';document.body.style.overflow=''}
+function fail(t){const e=$('.flex-error');if(e){e.hidden=false;e.textContent=t}else notify(t)}
+function statusDay(d){const items=listDay(d);return !items.length?'':items.every(s=>s.done)?'done':items.some(s=>!s.sid&&d<today())?'missed':'planned'}
+const countSets=s=>s.exercises.reduce((a,e)=>a+(e.skipped?0:e.sets),0)
+const doneSets=s=>s.exercises.reduce((a,e)=>a+(e.skipped?0:(e.checks||[]).filter(Boolean).length),0)
+function row(p,action,value=p.id){return '<div class="day-plan"><div class="grow"><div class="lead">'+esc(label(p))+'</div><h3>'+esc(p.name)+'</h3><p class="sub">'+p.exercises.length+' Übungen · ca. '+duration(p)+' Min.</p></div>'+btn(action,icon('chevron'),'icon-btn',value)+'</div>'}
+function daySummary(d){
+ const entries=listDay(d), busy=state.busy[d]||[]
+ let h='<div class="card day-card flex-daycard"><span class="tiny">'+esc(fmt(d))+'</span>'
+ if(!entries.length)h+='<h3 class="daytitle">Ruhetag</h3><p class="sub">Kein Training geplant.</p>'
+ for(const s of entries){
+  const missed=!s.sid&&d<today()
+  h+='<div style="margin-top:10px"><div class="between"><h3 class="daytitle">'+esc(s.name)+'</h3><span class="mini-count">'+s.exercises.length+' Übungen</span></div><p class="sub">'+(s.done?'Training gespeichert':missed?'Training verpasst':s.parts?.map(times).join(' · ')||times(s))+'</p>'
+  if(s.done||s.sid)h+=btn(s.done?'saved':'resume',s.done?'Ansehen':'Training fortsetzen '+icon('arrow'),'secondary full',s.sid)
+  else h+='<div class="day-start-actions">'+(d<=today()?btn('start','Training starten '+icon('arrow'),'primary',d+'|'+s.id):'')+btn('inspect','Ansehen','secondary',d+'|'+s.id)+'</div>'
+  h+='</div>'
+ }
+ h+='<div class="flex-editor-actions">'+btn('hours','Zeiten ändern','text-btn',d)+(d<=today()?btn('choose','Anderes Training','text-btn',d):'')+'</div>'
+ if(busy.length)h+='<p class="sub">Kalender belegt · '+busy.map(times).join(' · ')+'</p>'
+ return h+'</div>'
 }
-let state=read()
-function toast(text) {
-  const el=$('#notice')
-  el.textContent=text
-  el.hidden=false
-  clearTimeout(toastTimer)
-  toastTimer=setTimeout(()=>el.hidden=true,3300)
+function home(){
+ const items=listDay(today()),active=items.find(s=>!s.done),w=getWeek(week),done=getWeek(monday(today())).items.filter(s=>s.done).length
+ const hero='<div class="card main-card"><span class="tiny">'+(active?'HEUTIGES TRAINING':'HEUTE')+'</span><h2 class="overview-title">'+esc(active?.name||(!state.plans.length?'Dein Trainingsplan':'Ruhetag'))+'</h2><p class="sub">'+(active?active.exercises.length+' Übungen · '+label(active):!state.plans.length?'Erstelle deine Trainingstage.':'Heute kein offenes Training geplant.')+'</p>'+(!state.plans.length?btn('plans','Trainingsplan erstellen '+icon('arrow'),'primary full'):active?btn(active.sid?'resume':'start',active.sid?'Training fortsetzen':'Training starten '+icon('arrow'),'primary full',active.sid||today()+'|'+active.id):btn('plans','Trainingsplan öffnen '+icon('arrow'),'secondary full'))+'</div>'
+ const controls='<div class="flex-week-controls">'+btn('weekmove',icon('back'),'icon-btn','-7')+'<span class="week-range">'+short(week)+' – '+short(add(week,6))+'</span>'+btn('weekmove',icon('chevron'),'icon-btn','7')+'</div>'
+ return header(fmt(today()),'Heute')+hero+section('Diese Woche',controls)+'<div class="week">'+weekDays(week).map(d=>btn('pickday','<small>'+fmt(d,{weekday:'short'})+'</small><b>'+date(d).getDate()+'</b><i></i>','weekday flex-weekday '+(d===selectedDay?'selected ':'')+(statusDay(d)==='done'?'completed':statusDay(d)?'planned':''),d)).join('')+'</div>'+daySummary(selectedDay)+(w.missing.length&&week>=monday(today())?'<p class="sub flex-calstatus">Nicht eingeplant: '+w.missing.map(p=>esc(p.name)).join(', ')+'</p>':'')+section('Übersicht')+'<div class="grid2"><div class="card stat"><span class="tiny">WORKOUTS</span><strong>'+state.sessions.filter(s=>s.done).length+'</strong><small>Gespeichert</small></div><div class="card stat"><span class="tiny">DIESE WOCHE</span><strong>'+done+'/'+state.plans.length+'</strong><small>Trainingseinheiten</small></div></div>'
 }
-function persist() {
-  state.updated=Date.now()
-  try { localStorage.setItem(storageKey(),JSON.stringify(state)) }
-  catch { toast('Gerätespeicher voll. Änderungen sind lokal ungesichert.') }
-  if (account.uid) saveCloud(state)
+function training(){
+ if(sub==='session'||sub==='saved')return workout()
+ if(sub==='detail')return detail()
+ if(sub==='editor')return editor()
+ const strength=state.plans.filter(p=>p.type!=='cardio').length,cardio=state.plans.filter(p=>p.type!=='strength').length
+ return header('Training','Trainingsplan')+'<div class="card main-card flex-plan-card"><span class="tiny">AKTIVER WOCHENPLAN</span><h2 class="overview-title">Mein Trainingsplan</h2><p class="sub">'+strength+'× Kraft · '+cardio+'× Cardio pro Woche</p>'+btn('new','+ Trainingstag erstellen','primary full')+'</div>'+section('Trainingstage','<span>'+state.plans.length+' gesamt</span>')+(state.plans.length?'<div class="card">'+state.plans.map(p=>row(p,'detail')).join('')+'</div>':'<div class="card"><p class="sub">Erstelle für jeden gewünschten Trainingstag eine Vorlage mit deinen Übungen.</p></div>')+section('Diese Woche')+'<div class="card">'+weekDays(monday(today())).map(d=>'<div class="day-plan"><div class="grow"><div class="lead">'+esc(fmt(d))+'</div><h3>'+esc(listDay(d).map(s=>s.name).join(' · ')||'Ruhetag')+'</h3></div>'+btn('daycal',icon('chevron'),'icon-btn',d)+'</div>').join('')+'</div>'
 }
-function close() { sheet.close();sheet.innerHTML='' }
-function modal(title,body) {
-  sheet.innerHTML=`<div class="row sheethead"><h2 id="sheetTitle">${esc(title)}</h2>
-    <button data-action="close" class="circle" aria-label="Schliessen">${icon('close')}</button></div>
-    <div class="stack">${body}<div class="error" role="alert" hidden></div></div>`
-  if (!sheet.open) sheet.showModal()
-  sheet.scrollTop=0
+function calendar(){
+ const d=new Date(), first=new Date(d.getFullYear(),d.getMonth()+month,1), count=new Date(first.getFullYear(),first.getMonth()+1,0).getDate()
+ const grid=Array.from({length:(first.getDay()+6)%7},()=>'<span></span>')
+ for(let i=1;i<=count;i++){const k=key(new Date(first.getFullYear(),first.getMonth(),i));grid.push(btn('calday',i,'calday '+statusDay(k)+(k===today()?' today':'')+(k===selectedDay?' selected':''),k))}
+ return header('Übersicht','Kalender')+'<div class="card"><div class="month-head"><h2>'+first.toLocaleDateString('de-CH',{month:'long',year:'numeric'})+'</h2><div class="flex">'+btn('month',icon('back'),'icon-btn','-1')+btn('month',icon('chevron'),'icon-btn','1')+'</div></div><div class="month-grid">'+['Mo','Di','Mi','Do','Fr','Sa','So'].map(x=>'<span class="dow">'+x+'</span>').join('')+grid.join('')+'</div><div class="cal-legend"><span><i class="planned"></i>Training geplant</span><span><i class="done"></i>Trainiert</span><span><i class="missed"></i>Training verpasst</span></div></div>'+daySummary(selectedDay)+section('Apple Kalender')+'<div class="card"><div class="between"><div><h3>'+ (calendarStatus.connected?'iCloud verbunden':'Apple Kalender verbinden')+'</h3><p class="sub">'+esc(calendarStatus.connected?(calendarStatus.message||'Automatischer Abgleich beim Öffnen'):'Schichten und freie Tage automatisch berücksichtigen')+'</p></div>'+btn('apple',icon('chevron'),'icon-btn')+'</div></div>'
 }
-function error(message) {
-  const el=sheet.querySelector('.error')
-  if (!el) return toast(message)
-  el.hidden=false;el.textContent=message;el.scrollIntoView({block:'nearest'})
+function render(){weekCache.clear();freeze();$('#page').innerHTML='<div class="view-enter">'+(tab==='home'?home():tab==='training'?training():calendar())+'</div>';$('#nav').innerHTML=[['home','home','Heute'],['training','weight','Training'],['calendar','calendar','Kalender']].map(([k,i,n])=>btn('nav',icon(i)+'<span>'+n+'</span>',k===tab?'active':'',k)).join('');if(sub==='editor')typeFields()}
+const groupNames=['Beine','Po','Rücken','Brust','Schultern','Arme','Bauch']
+function exerciseField(e={name:'',sets:3,kind:'strength'},kind='strength'){
+ return '<div class="flex-editor-row" data-kind="'+kind+'"><input name="exercise" aria-label="Übung" placeholder="'+(kind==='cardio'?'z. B. Laufen':'Übungsname')+'" maxlength="80" value="'+esc(e.name)+'"><input type="number" name="amount" min="1" max="'+(kind==='cardio'?180:15)+'" aria-label="'+(kind==='cardio'?'Minuten':'Sätze')+'" value="'+(kind==='cardio'?(e.minutes||25):e.sets)+'">'+btn('drop',icon('close'),'icon-btn')+'</div>'
 }
-function go(tab,day=today()) {
-  close();page=tab;week=monday(day);render();window.scrollTo(0,0)
+function editor(){
+ const p=editing||{name:'',type:'strength',groups:[],exercises:[]}
+ const strength=p.exercises.filter(e=>e.kind!=='cardio'),cardio=p.exercises.filter(e=>e.kind==='cardio')
+ return btn('plans',icon('back')+' Training','back-btn')+header('Trainingstag',p.id?'Training bearbeiten':'Trainingstag erstellen')+'<form id="planform"><div class="card"><label class="flex-field">Name<input required name="title" maxlength="60" placeholder="z. B. Beine & Po" value="'+esc(p.name)+'"></label><label class="flex-field">Trainingsart<select name="type"><option value="strength" '+(p.type==='strength'?'selected':'')+'>Kraft</option><option value="mixed" '+(p.type==='mixed'?'selected':'')+'>Kraft + Cardio am selben Tag</option><option value="cardio" '+(p.type==='cardio'?'selected':'')+'>Nur Cardio</option></select></label><div id="groups"><p class="sub">Muskelgruppen (für Regeneration)</p><div class="flex-groups">'+groupNames.map(g=>'<label><input type="checkbox" name="group" value="'+g+'" '+(p.groups.includes(g)?'checked':'')+'>'+g+'</label>').join('')+'</div></div></div><div id="strengthblock">'+section('Kraftübungen','<span>Sätze</span>')+'<div class="card"><div id="strengthrows">'+(strength.length?strength.map(e=>exerciseField(e)).join(''):exerciseField())+'</div>'+btn('addexercise','+ Übung hinzufügen','secondary full','strength')+'</div></div><div id="cardioblock">'+section('Cardio','<span>Min.</span>')+'<div class="card"><div id="cardiorows">'+(cardio.length?cardio.map(e=>exerciseField(e,'cardio')).join(''):exerciseField({name:'',minutes:25},'cardio'))+'</div>'+btn('addexercise','+ Cardio hinzufügen','secondary full','cardio')+'</div></div><p class="sub" style="margin:12px 0">Die App schätzt die benötigte Zeit anhand deiner Sätze und Cardio-Minuten.</p><button class="primary full" type="submit">Trainingstag speichern</button></form>'
 }
-function btn(action,label,style='secondary',value='') {
-  return `<button type="button" class="${style}" data-action="${action}" data-value="${esc(value)}">${label}</button>`
+function typeFields(){
+ const f=$('#planform');if(!f)return
+ const t=f.elements.type.value
+ for(const [id,hide] of [['strengthblock',t==='cardio'],['cardioblock',t==='strength'],['groups',t==='cardio']]){$('#'+id).hidden=hide;$('#'+id).querySelectorAll('input').forEach(e=>e.disabled=hide)}
 }
-const badge = id => `<span class="badge">${icon(id)}</span>`
-function entry(action,id,title,sub,value='',style='') {
-  return btn(action,`${badge(id)}<span class="grow"><strong>${esc(title)}</strong><small>${esc(sub)}</small></span>${icon('chevron')}`,'entry '+style,value)
+function detail(){
+ const p=state.plans.find(x=>x.id===editing?.id)||editing
+ if(!p)return training()
+ return btn('plans',icon('back')+' Training','back-btn')+header(label(p),p.name)+'<div class="card"><div class="between"><span class="tiny">TRAININGSTAG</span>'+btn('edit',icon('edit'),'icon-btn',p.id)+'</div><p class="sub">'+p.exercises.length+' Übungen · ca. '+duration(p)+' Min.</p></div>'+section('Übungen')+'<div class="card">'+p.exercises.map(e=>'<div class="exercise-row"><strong>'+esc(e.name)+'</strong><small>'+ (e.kind==='cardio'?(e.minutes||25)+' Min.':e.sets+' Sätze')+'</small></div>').join('')+'</div>'+btn('remove','Trainingstag löschen','ghost full',p.id)
 }
-function dayItems(day) {return result.items.filter(s=>s.day===day)}
-function dayStatus(day) {
-  const items=dayItems(day)
-  return !items.length?'':items.every(s=>s.done)?'done':'next'
+function workout(){
+ const s=state.sessions.find(x=>x.sid===sessionId)
+ if(!s){sub='';return training()}
+ const saved=sub==='saved'||s.done,total=countSets(s),done=doneSets(s),pct=Math.round(done/Math.max(1,total)*100)
+ return '<div class="between">'+btn('backsession',icon('back')+' Zurück','back-btn')+'<span class="tiny">'+(saved?'GESPEICHERT':'AUTOMATISCH GESPEICHERT')+'</span></div>'+header(fmt(s.day),s.name)+'<div class="card"><div class="between"><b data-progress-count>'+done+' / '+total+' Sätze</b><span class="tiny" data-progress-pct>'+pct+'%</span></div><div class="progressline"><i style="width:'+pct+'%"></i></div></div>'+section('Übungen')+s.exercises.map((e,i)=>'<div class="card workout-ex-card '+(e.skipped?'flex-skipped':'')+'"><div class="flex-setrow"><div class="grow"><h3>'+esc(e.name)+'</h3><small class="sub">'+(e.skipped?'Übersprungen':e.kind==='cardio'?(e.minutes||25)+' Min. Cardio':e.sets+' Sätze')+'</small></div><div class="flex-sets">'+Array.from({length:e.sets},(_,j)=>'<button class="set-toggle" data-action="tick" data-value="'+i+':'+j+'" aria-label="'+esc(e.name)+' Satz '+(j+1)+'" aria-pressed="'+!!e.checks?.[j]+'" '+(saved||e.skipped?'disabled':'')+'>'+(e.checks?.[j]?icon('check'):j+1)+'</button>').join('')+'</div></div>'+(!saved?'<div class="flex-editor-actions">'+btn('replace','Austauschen','pill',i)+btn('skip',e.skipped?'Wieder aufnehmen':'Überspringen','pill',i)+'</div>':'')+'</div>').join('')+(!saved?btn('sessionadd','+ Übung hinzufügen','secondary full')+btn('finish','Training abschliessen '+icon('check'),'primary full')+btn('discard','Training verwerfen','ghost full'):btn('reopen','Abschluss rückgängig machen','secondary full'))
 }
-function dayStrip() {
-  return '<div class="week">'+Array.from({length:7},(_,i)=>{
-    const day=add(week,i)
-    return btn('day',`${weekday(day)}<b>${date(day).getDate()}</b>`,`day ${dayStatus(day)} ${day===today()?'today':''}`,day)
-  }).join('')+'</div>'
+function start(p,day){
+ const exists=state.sessions.find(s=>s.id===p.id&&s.day===day)
+ if(exists){sessionId=exists.sid;return view('training',exists.done?'saved':'session')}
+ const s={...p,day,start:p.start??480,end:p.end??480+duration(p),sid:uid(),done:false,exercises:p.exercises.map(e=>({...e,checks:Array(e.sets).fill(false)}))}
+ state.sessions.push(s);sessionId=s.sid;persist();view('training','session')
 }
-function sessionEntry(s) {
-  const detail = s.done?'Erledigt':s.sid?`${s.checked.length} von ${s.exercises.length} Übungen`:`${s.minutes} Min. · ${kind(s)}`
-  return entry('session',s.done?'check':s.type==='cardio'?'activity':'weight',s.name,
-    times(s)+' · '+detail,result.items.indexOf(s),s.type+(s.done?' finished':''))
+function hours(d){
+ const r=state.days[d]??state.hours
+ modal(d?fmt(d):'Standardzeiten','<form id="hoursform" data-day="'+esc(d)+'"><p class="sub">Zeitraum, in dem Training möglich ist. Kalendertermine werden abgezogen.</p><div class="flex-hours"><label class="flex-field">Von<input name="start" type="time" required value="'+clock(r[0]?.start??480)+'"></label><label class="flex-field">Bis<input name="end" type="time" required value="'+clock(r.at(-1)?.end??1260)+'"></label></div><button class="primary full">Speichern</button>'+ (d?btn('off','Kein Training an diesem Tag','secondary full',d)+btn('reset','Standardzeiten verwenden','text-btn full',d):'')+'</form>')
 }
-function setup() {
-  return `<div class="hero"><div class="over">Dein Wochenplan</div><h2>Was möchtest du trainieren?</h2>
-    <p>Lege Übungen, Dauer und Häufigkeit fest. SWELL findet passende Zeiten.</p>
-    ${btn('new','Training erstellen '+icon('arrow'),'primary compact')}</div>
-    <h2 class="section">Deine Zeiten</h2><div class="card list">
-    ${entry('week','calendar','Freie Zeiten','Für jeden Tag einzeln anpassen')}
-    ${entry('apple','activity','Apple Kalender','Schichten berücksichtigen')}</div>`
+function settings(){modal('Einstellungen','<div class="card settings-account"><div class="grow"><strong>'+esc(account.email||'Nicht angemeldet')+'</strong><p class="sub" id="syncStatus">'+esc(account.status)+'</p></div>'+btn(account.uid?'logout':'login',account.uid?'Abmelden':'Anmelden','secondary')+'</div><div class="card"><div class="day-item">Apple Kalender'+btn('apple',icon('chevron'),'icon-btn')+'</div><div class="day-item">Standardzeiten'+btn('hours',icon('chevron'),'icon-btn')+'</div></div>')}
+function login(reg=false){modal(reg?'Konto erstellen':'Anmelden','<form id="authform" data-mode="'+(reg?'register':'login')+'"><label class="flex-field">E-Mail<input name="email" type="email" autocomplete="username" required></label><label class="flex-field">Passwort<input name="password" type="password" minlength="6" required autocomplete="'+(reg?'new-password':'current-password')+'"></label><button class="primary full">'+(reg?'Registrieren':'Anmelden')+'</button>'+btn(reg?'login':'register',reg?'Ich habe ein Konto':'Konto erstellen','text-btn full')+btn('resetpassword','Passwort vergessen','text-btn full')+'</form>')}
+function pick(d){modal('Training auswählen',state.plans.length?'<div class="card">'+state.plans.map(p=>row(p,'manual',d+'|'+p.id)).join('')+'</div>':btn('new','Trainingstag erstellen','primary full'))}
+function modExercise(i){
+ const s=state.sessions.find(x=>x.sid===sessionId),e=i===''?null:s.exercises[Number(i)]
+ modal(e?'Übung austauschen':'Übung hinzufügen','<form id="sessionexercise" data-index="'+i+'"><label class="flex-field">Name<input name="title" required maxlength="80" value="'+esc(e?.name||'')+'"></label><label class="flex-field">Sätze<input type="number" name="sets" min="1" max="15" required value="'+(e?.sets||3)+'"></label><button class="primary full">Speichern</button></form>')
 }
-function warnings() {
-  if (!result.missing.length || add(week,6)<today()) return ''
-  return `<div class="warn">Kein passendes Zeitfenster für ${result.missing.map(p=>p.count+' × '+esc(p.name)).join(', ')}. Passe deine freien Zeiten an.</div>`
+const calendarApi=async(action,body={})=>{
+ const response=await fetch('/api/flex-calendar',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...body})})
+ const result=await response.json()
+ if(!response.ok)throw Error(result.error||'Kalender nicht erreichbar')
+ return result
 }
-function home() {
-  const header=`<div class="over">${fmt(today())}</div><h1>Heute</h1>`
-  if (!state.plans.length && !result.items.length) return header+setup()
-  const items=dayItems(today()), next=result.items.find(s=>!s.done)
-  const done=result.items.filter(s=>s.done).length
-  const goal=result.items.length+result.missing.reduce((n,p)=>n+p.count,0)
-  const active=next?.day===today()
-  return header+`<div class="hero">
-    <div class="over">${active?'Heute geplant':next?'Als Nächstes':'Deine Woche'}</div>
-    <h2>${next?esc(next.name):done&&done===goal?'Wochenziel erreicht':'Heute ist Pause'}</h2>
-    <p>${next?`${active?'Heute':weekday(next.day)+', '+short(next.day)} · ${times(next)}<br>${next.exercises.length} Übungen · ${next.minutes} Min.`:'Du kannst deine Zeiten jederzeit anpassen.'}</p>
-    ${next?btn('session',(active?(next.sid?'Fortsetzen':'Zum Training'):'Ansehen')+' '+icon('arrow'),'primary compact',result.items.indexOf(next)):btn('week','Zur Woche','primary compact')}
-    </div>
-    <div class="row section"><h2>Diese Woche</h2>${btn('week',done+' von '+goal+' erledigt '+icon('chevron'),'link')}</div>
-    ${dayStrip()}${warnings()}
-    <div class="row section"><h2>Heute</h2>${btn('hours','Zeiten ändern','link',today())}</div>
-    ${items.length?'<div class="card list">'+items.map(sessionEntry).join('')+'</div>':`<div class="card list">${entry('day','moon','Kein Training geplant',freeText(availability(state,today())),today())}</div>`}
-    ${btn('extra','Anderes Training starten','link wide',today())}`
+function apple(){
+ const connected=calendarStatus.connected
+ modal('Apple Kalender',connected?'<div class="card"><h3>iCloud verbunden</h3><p class="sub">'+esc(calendarStatus.message||'Deine iCloud-Kalender werden beim Öffnen und regelmässig während der Nutzung aktualisiert.')+'</p>'+btn('sync','Jetzt synchronisieren','primary full')+btn('disconnect','Verbindung trennen','secondary full')+'</div><div class="card"><h3>Trainings in Apple Kalender</h3><p class="sub">Ein eigener Kalender «Swellflex» wird erstellt. Nur dessen App-Termine werden aktualisiert.</p>'+btn('writecal',calendarStatus.write?'Automatische Einträge deaktivieren':'Automatische Einträge aktivieren','secondary full')+'</div>':'<p class="sub">Verbinde deine iCloud-Kalender einmalig. Erstelle dazu ein App-spezifisches Passwort in deinem <a href="https://account.apple.com" target="_blank" rel="noopener">Apple Account</a> unter Anmeldung und Sicherheit. Dein normales Apple Passwort wird nicht benötigt.</p><form id="appleform"><label class="flex-field">Apple Account E-Mail<input type="email" name="email" required autocomplete="username"></label><label class="flex-field">App-spezifisches Passwort<input type="password" name="password" required autocomplete="new-password" placeholder="xxxx-xxxx-xxxx-xxxx"></label><button class="primary full">Kalender verbinden</button></form><p class="sub">Die Verbindung wird verschlüsselt gespeichert. Nur belegte Zeiten werden an Swellflex übergeben. Kalender, die nicht in iCloud liegen, können nicht gelesen werden.</p>')
 }
-function weekPage() {
-  const rows=Array.from({length:7},(_,i)=>{
-    const day=add(week,i), items=dayItems(day)
-    const lines=items.map(s=>`<span class="${s.type} ${s.done?'finished':''}"><b>${clock(s.start)}</b> ${esc(s.name)} ${s.done?'✓':''}</span>`).join('')
-    return btn('day',`<span class="daynum ${dayStatus(day)}"><span>${weekday(day)}</span>${date(day).getDate()}</span>
-      <span class="grow weekrow">${lines||'<span>'+(day===today()?'Heute · ':'')+'Kein Training</span>'}
-      <small>${freeText(availability(state,day))}</small></span>${icon('chevron')}`,'',day)
-  }).join('')
-  return `<div class="row"><h1>Woche</h1>${btn('week','Heute','link')}</div>
-    <div class="row"><button class="circle" data-action="prev" aria-label="Vorherige Woche">${icon('back')}</button>
-    <h2>${short(week)} – ${short(add(week,6))}</h2>
-    <button class="circle" data-action="next" aria-label="Nächste Woche">${icon('chevron')}</button></div>
-    <div class="stack section">${warnings()}<div class="card list">${rows}</div>
-    <p>Tippe auf einen Tag, um deine Zeiten zu ändern. Kalendertermine sind bereits abgezogen.</p>
-    ${btn('apple',icon('calendar')+' Apple Kalender')+btn('hours','Standardzeiten ändern','link')}</div>`
-}
-function planPage() {
-  const rows=state.plans.map(p=>entry('edit',p.type==='strength'?'weight':'activity',p.name,
-    `${p.count?p.count+'× pro Woche':'Pausiert'} · ${p.minutes} Min. · ${p.exercises.length} Übungen`,p.id,p.type)).join('')
-  const total = type=>state.plans.filter(p=>p.type===type).reduce((n,p)=>n+p.count,0)
-  return `<div class="over">Dein Plan</div><h1>Trainings</h1>`+(!rows?setup():`<div class="stack">
-    <div class="card list">${rows}</div>${btn('new','+ Training erstellen','primary')}
-    <div class="card stack"><h2>${total('strength')}× Kraft · ${total('cardio')}× Cardio</h2>
-    <p>SWELL verteilt deine Einheiten auf freie Zeiten und berücksichtigt, welche Muskeln zuletzt dran waren. Cardio passt bevorzugt auf Krafttage oder ans Wochenende.</p>
-    ${btn('week','Wochenplan öffnen '+icon('arrow'),'link')}</div></div>`)
-}
-function render() {
-  if (page!=='week') week=monday(today())
-  const prior=week>monday(today())?schedule(state,add(week,-7)).items.filter(s=>!s.sid):[]
-  result=schedule(state,week,new Date(),prior)
-  main.innerHTML=page==='home'?home():page==='week'?weekPage():planPage()
-  $('nav').innerHTML=Object.entries(tabs).map(([id,[glyph,title]])=>
-    `<button data-action="${id}" ${page===id?'aria-current="page"':''}>${icon(glyph)}${title}</button>`).join('')
-}
-
-
-function edit(id) {
-  const p=state.plans.find(p=>p.id===id)
-  modal(p?'Training ändern':'Training erstellen',`<form id="planForm" data-id="${id||''}">
-    <label>Name<input name="title" required maxlength="60" placeholder="z. B. Unterkörper" value="${esc(p?.name)}"></label>
-    <div class="split"><label>Training<select name="type"><option value="strength">Kraft</option>
-      <option value="cardio" ${p?.type==='cardio'?'selected':''}>Cardio</option></select></label>
-    <label>Pro Woche<select name="count">${Array.from({length:8},(_,i)=>`<option value="${i}" ${i===(p?.count??1)?'selected':''}>${i?i+'×':'Pausiert'}</option>`).join('')}</select></label></div>
-    <label>Dauer in Minuten<input name="minutes" type="number" inputmode="numeric" min="1" max="360" required value="${p?.minutes??60}"></label>
-    <fieldset><legend>Muskelgruppen <span class="sub"> · optional</span></legend>
-    <div class="chips">${groups.map(g=>`<label><input type="checkbox" name="group" value="${g}" ${p?.groups.includes(g)?'checked':''}><span>${g}</span></label>`).join('')}</div></fieldset>
-    <label>Übungen · eine pro Zeile<textarea name="exercises" rows="5" maxlength="2600" placeholder="Beinpresse&#10;Hip Thrusts&#10;Ausfallschritte">${esc(p?.exercises.join('\n'))}</textarea></label>
-    <button class="primary">Speichern</button>
-    ${p?btn('remove','Training löschen','danger',id):''}</form>`)
-}
-function dayPanel(day) {
-  const items=dayItems(day)
-  const busy=state.busy[day]||[]
-  modal(fmt(day),`${items.length?'<div class="card list">'+items.map(sessionEntry).join('')+'</div>':'<p>Kein Training geplant.</p>'}
-    ${day<=today()?btn('extra',day===today()?'Training auswählen':'Training nachtragen','secondary',day):''}
-    <div class="card stack"><h3>Freie Zeiten</h3><p>${freeText(availability(state,day))}</p>
-    ${busy.length?'<small>Im Kalender belegt · '+freeText(busy)+'</small>':''}
-    ${btn('hours','Zeiten ändern','secondary',day)}</div>`)
-}
-function slot(r) {
-  return `<div class="slot"><input type="time" name="start" aria-label="Von" required value="${clock(r.start)}"><span>bis</span>
-    <input type="time" name="end" aria-label="Bis" required value="${clock(r.end)}">
-    <button type="button" data-action="drop" aria-label="Zeitfenster entfernen">${icon('close')}</button></div>`
-}
-function hours(day) {
-  const ranges=state.days[day]??state.hours
-  modal(day?fmt(day):'Standardzeiten',`<form id="hoursForm" data-day="${day}">
-    <p>${day?'Wann hast du Zeit? Entferne alle Zeitfenster für einen freien Tag.':'Gilt für alle Tage ohne eigene Zeiten.'} Kalendertermine werden automatisch abgezogen.</p>
-    <div id="slots" class="stack">${ranges.map(slot).join('')}</div>
-    ${btn('append','+ Zeitfenster','secondary')}
-    <button class="primary">Woche neu planen</button>
-    ${day?btn('off','Kein Training an diesem Tag','link',day):''}
-    ${state.days[day]?btn('reset','Standardzeiten verwenden','link',day):''}</form>`)
-}
-function extra(day) {
-  selected=day
-  if (!state.plans.length) return edit('')
-  modal(day===today()?'Training auswählen':'Training nachtragen',`<div class="card list">${state.plans.map(p=>
-    entry('pick',p.type==='cardio'?'activity':'weight',p.name,kind(p)+' · '+p.minutes+' Min.',p.id,p.type)).join('')}</div>`)
-}
-function showSession(s) {
-  selected=s
-  const count=s.checked?.length||0, total=s.exercises.length
-  const canStart=s.day<=today()&&!s.done
-  const rows=s.exercises.map((e,i)=>{
-    const checked=s.checked?.includes(i)
-    return `<button data-action="tick" data-value="${i}" aria-pressed="${!!checked}" ${canStart?'':'disabled'}>
-      <span class="tick">${checked?icon('check'):''}</span><span class="exercise">${esc(e)}</span></button>`
-  }).join('')
-  modal(s.name,`<div class="row"><p>${short(s.day)} · ${times(s)} · ${kind(s)}</p><strong>${count}/${total}</strong></div>
-    <progress max="${total}" value="${count}"></progress><div class="card list">${rows}</div>
-    ${s.done?'<p>Training abgeschlossen.</p>':canStart?`<button class="primary" data-action="finish" ${count===total?'':'disabled'}>Training abschliessen</button>`:'<p>Die Checkliste ist am Trainingstag verfügbar.</p>'}
-    ${s.sid?btn('discard',s.done?'Abschluss rückgängig machen':'Fortschritt verwerfen','link'):btn('hours','Zeiten ändern','link',s.day)}`)
-}
-function tick(index) {
-  const s=selected
-  if (s.done || s.day>today()) return
-  if (!s.sid) {
-    s.sid=uid();s.checked=[]
-    state.sessions.push(s)
+async function syncCalendar(force=false){
+ if(syncing||(!force&&!calendarStatus.connected))return
+ syncing=true
+ try{
+  const from=monday(today()),to=add(from,35)
+  const r=await calendarApi('sync',{from,to,zone:Intl.DateTimeFormat().resolvedOptions().timeZone})
+  calendarStatus={connected:true,write:r.write,message:'Zuletzt synchronisiert · '+new Date().toLocaleTimeString('de-CH',{hour:'2-digit',minute:'2-digit'})}
+  if(JSON.stringify(state.busy)!==JSON.stringify(r.busy)){state.busy=r.busy;persist(false)}
+  if(!$('#modal').innerHTML&&sub!=='editor'&&sub!=='session')render()
+  if(r.write){
+   weekCache.clear();
+   const items=[0,7,14,21].flatMap(offset=>getWeek(add(from,offset)).items).filter(s=>s.day>=today()&&!s.done&&!s.sid)
+   await calendarApi('write',{from:today(),to:add(from,28),events:items.map(s=>({id:s.id,day:s.day,name:s.name,parts:s.parts||[{start:s.start,end:s.end}]})),zone:Intl.DateTimeFormat().resolvedOptions().timeZone})
   }
-  if (s.checked.includes(index)) s.checked=s.checked.filter(i=>i!==index)
-  else s.checked.push(index)
-  const scroll=sheet.scrollTop
-  persist();render();showSession(s);sheet.scrollTop=scroll
+ }catch(e){calendarStatus.message=e.message;if(force)notify(e.message)}
+ finally{syncing=false}
 }
-function change(msg) {
-  persist();close();render()
-  if (msg) toast(msg)
-}
-function apple() {
-  const dates=Object.keys(state.busy).sort()
-  const open=result.items.filter(s=>!s.done&&s.day>=today())
-  modal('Apple Kalender',`<div class="card stack">
-    <h3>Schichten übernehmen</h3>
-    <p>${dates.length?`Belegte Zeiten an ${dates.length} Tagen · ${short(dates[0])} bis ${short(dates.at(-1))}.`:'Übernimm nur Start und Ende deiner Termine mit einem iPhone-Kurzbefehl.'}</p>
-    <details><summary>Kurzbefehl einmal einrichten</summary><ol>
-    <li>Öffne „Kurzbefehle“ auf dem iPhone, tippe auf + und füge „Kalenderereignisse suchen“ hinzu. Wähle deinen Arbeitskalender und die nächsten 28 Tage. Erlaube Kalenderzugriff.</li>
-    <li>Füge „Mit jedem wiederholen“ hinzu. Nimm in der Schleife zweimal „Datum formatieren“. Wähle jeweils das Wiederholungsobjekt und einmal Startdatum, einmal Enddatum. Verwende das eigene Format <b>yyyy-MM-dd HH:mm</b>.</li>
-    <li>Füge in der Schleife „Text“ ein. Setze die beiden formatierten Daten als Variablen ein, getrennt durch <b>|</b>.</li>
-    <li>Kombiniere nach der Schleife die Wiederholungsergebnisse mit neuen Zeilen und wähle „In die Zwischenablage kopieren“. Führe den Kurzbefehl aus und füge den Text unten ein.</li>
-    </ol><p>Bei Schichtänderungen erneut ausführen. Verwende einen separaten Kalender für exportierte Trainings, damit sie keine Zeiten blockieren.</p></details>
-    <form id="busyForm">
-    <label>Belegte Zeiten<textarea name="busy" rows="3" required placeholder="2026-12-28 14:00|2026-12-28 21:00"></textarea></label>
-    <label>Puffer davor und danach<select name="buffer">${[0,15,30,45,60,90,120,180].map(n=>`<option value="${n}">${n} Min.</option>`).join('')}</select></label>
-    <button class="primary">${dates.length?'Bisherige Zeiten ersetzen':'Zeiten übernehmen'}</button></form>
-    ${dates.length?btn('clearBusy','Kalenderzeiten entfernen','link'):''}</div>
-    <div class="card stack"><h3>Trainings exportieren</h3>
-    <p>${short(week)} – ${short(add(week,6))} · ${open.length} offene Einheiten. Die Kalenderdatei ist eine Momentaufnahme. Änderungen werden nicht automatisch übernommen.</p>
-    ${open.length?btn('export','Woche als .ics speichern'):''}</div>`)
-}
-function download() {
-  const file=new Blob([calendar(result.items.filter(s=>!s.done&&s.day>=today()))],{type:'text/calendar;charset=utf-8'})
-  const a=document.createElement('a')
-  a.href=URL.createObjectURL(file);a.download='SWELL-'+week+'.ics'
-  document.body.append(a);a.click();a.remove()
-  setTimeout(()=>URL.revokeObjectURL(a.href),60000)
-}
-
-
-function settings() {
-  modal('Einstellungen',`<div class="card list">
-    ${entry('hours','calendar','Standardzeiten',freeText(state.hours))}
-    ${entry('apple','activity','Apple Kalender','Schichten und Wochenexport')}
-    </div><div class="card stack"><h3>${esc(account.email||'Auf diesem Gerät')}</h3>
-    <p id="syncStatus">${esc(account.status)}</p>
-    <p>${account.uid?'Dein Plan und deine Checklisten sind von der Hauptversion getrennt.':'Du kannst ohne Konto starten. Mit einem eigenen Swell-Konto kannst du deine Trainings sichern.'} Importierte Kalenderzeiten bleiben auf diesem Gerät.</p>
-    ${account.uid?btn('logout','Abmelden'):btn('login','Anmelden oder registrieren')}</div>`)
-}
-function login(register=false) {
-  modal(register?'Registrieren':'Anmelden',`<form id="authForm" data-mode="${register?'register':'login'}">
-    <label>E-Mail<input name="email" type="email" autocomplete="username" autocapitalize="none" required></label>
-    <label>Passwort<input type="password" name="password" minlength="6" autocomplete="${register?'new-password':'current-password'}" required></label>
-    <p>Ein neues, leeres Konto übernimmt den lokalen Trainingsplan dieses Geräts. Bei einem vorhandenen Plan bleibt der lokale Plan separat.</p>
-    <button class="primary">${register?'Konto erstellen':'Anmelden'}</button>
-    ${btn(register?'login':'register',register?'Ich habe ein Konto':'Konto erstellen','secondary')}
-    ${register?'':btn('resetPassword','Passwort vergessen','link')}</form>`)
-}
-async function auth(action) {
-  const form=$('#authForm')
-  const values=form?new FormData(form):null
-  if (action==='resetPassword'&&!form.elements.email.reportValidity()) return
-  const buttons=[...sheet.querySelectorAll('button')]
-  buttons.forEach(b=>b.disabled=true)
-  try {
-    await accountAction(action,values?.get('email')?.trim(),values?.get('password'))
-    close()
-    if (action==='resetPassword') toast('Prüfe dein E-Mail-Postfach.')
-  } catch(err) { error(err.message) }
-  finally {buttons.forEach(b=>b.disabled=false)}
-}
-
-document.addEventListener('submit',event=>{
-  event.preventDefault()
-  const form=event.target, data=new FormData(form), d=form.dataset
-  if(form.id==='authForm') return auth(d.mode)
-  if(form.id==='planForm') {
-    const name=data.get('title').trim()
-    if (!name) return error('Gib deinem Training einen Namen.')
-    const exercises=data.get('exercises').split(/\r?\n/).map(s=>s.trim()).filter(Boolean)
-    const type=data.get('type')
-    if(!exercises.length && type==='strength') return error('Trage mindestens eine Übung ein.')
-    const plan={id:d.id||uid(),name,exercises:exercises.length?exercises:[name],type,
-      minutes:Number(data.get('minutes')),groups:data.getAll('group'),count:Number(data.get('count'))}
-    if(d.id) state.plans=state.plans.map(p=>p.id===d.id?plan:p)
-    else state.plans.push(plan)
-    if (!d.id) page='plans'
-    change('Training gespeichert')
-  }
-  if(form.id==='hoursForm') {
-    const end=data.getAll('end')
-    const slots=data.getAll('start').map((s,i)=>({start:mins(s),end:mins(end[i])})).sort((a,b)=>a.start-b.start)
-    if (slots.some((r,i)=>r.start>=r.end || i&&intersects(r,slots[i-1]))) return error('Prüfe die Reihenfolge und Überschneidungen deiner Zeiten.')
-    if (d.day) state.days[d.day]=slots
-    else state.hours=slots
-    change('Zeiten gespeichert')
-  }
-  if(form.id==='busyForm') {
-    try {state.busy=parseBusy(data.get('busy'),Number(data.get('buffer')))}
-    catch(err) {return error(err.message)}
-    change('Kalenderzeiten übernommen')
-  }
+function changed(t){persist();close();render();if(t)notify(t);if(calendarStatus.connected)void syncCalendar()}
+function current(){return state.sessions.find(s=>s.sid===sessionId)}
+function activePlan(v){const [d,id]=v.split('|');return [d,listDay(d).find(s=>s.id===id)||state.plans.find(s=>s.id===id)]}
+document.addEventListener('change',e=>{if(e.target.name==='type')typeFields()})
+document.addEventListener('click',async e=>{
+ const b=e.target.closest('[data-action]');if(!b||b.disabled)return
+ const a=b.dataset.action,v=b.dataset.value||''
+ switch(a){
+ case 'nav':if(v==='home'){week=monday(today());selectedDay=today()}if(v==='calendar'){month=0;selectedDay=today()}view(v);break
+ case 'plans':view('training');break
+ case 'settings':settings();break
+ case 'close':close();break
+ case 'weekmove':week=add(week,Number(v));selectedDay=week;render();break
+ case 'pickday':case 'calday':selectedDay=v;render();break
+ case 'month':month+=Number(v);render();break
+ case 'daycal':selectedDay=v;month=(date(v).getFullYear()-new Date().getFullYear())*12+date(v).getMonth()-new Date().getMonth();view('calendar');break
+ case 'new':editing=null;view('training','editor');typeFields();break
+ case 'edit':editing=state.plans.find(p=>p.id===v);view('training','editor');typeFields();break
+ case 'detail':editing=state.plans.find(p=>p.id===v);view('training','detail');break
+ case 'inspect':{const [,p]=activePlan(v);if(p){editing=p;view('training','detail')}break}
+ case 'drop':b.closest('.flex-editor-row')?.remove();break
+ case 'addexercise':$('#'+v+'rows').insertAdjacentHTML('beforeend',exerciseField(undefined,v));break
+ case 'remove':if(confirm('Diesen Trainingstag löschen? Gespeicherte Trainings bleiben erhalten.')){state.plans=state.plans.filter(p=>p.id!==v);persist();view('training');void syncCalendar()}break
+ case 'start':case 'manual':{const [d,p]=activePlan(v);if(p)start(p,d);break}
+ case 'choose':pick(v);break
+ case 'resume':case 'saved':sessionId=v;view('training',a==='saved'?'saved':'session');break
+ case 'backsession':view('training');break
+ case 'tick':{const s=current(),[i,j]=v.split(':').map(Number),ex=s?.exercises[i];if(!ex||s.done||ex.skipped)break;ex.checks[j]=!ex.checks[j];persist();b.setAttribute('aria-pressed',String(ex.checks[j]));b.innerHTML=ex.checks[j]?icon('check'):j+1;const count=doneSets(s),total=countSets(s),pct=Math.round(count/Math.max(1,total)*100);$('[data-progress-count]').textContent=count+' / '+total+' Sätze';$('[data-progress-pct]').textContent=pct+'%';$('.progressline i').style.width=pct+'%';break}
+ case 'skip':{const ex=current()?.exercises[Number(v)];if(ex){ex.skipped=!ex.skipped;persist();render()}break}
+ case 'replace':modExercise(v);break
+ case 'sessionadd':modExercise('');break
+ case 'finish':{const s=current();if(doneSets(s)<countSets(s)&&!confirm('Es sind noch Sätze offen. Training trotzdem abschliessen?'))break;s.done=true;persist();view('training','saved');notify('Training gespeichert');void syncCalendar();break}
+ case 'reopen':current().done=false;persist();view('training','session');break
+ case 'discard':if(confirm('Dieses offene Training verwerfen?')){state.sessions=state.sessions.filter(s=>s.sid!==sessionId);persist();view('training');void syncCalendar()}break
+ case 'hours':hours(v);break
+ case 'off':state.days[v]=[];changed('Tag freigehalten');break
+ case 'reset':delete state.days[v];changed('Standardzeiten übernommen');break
+ case 'login':login();break
+ case 'register':login(true);break
+ case 'logout':try{if(calendarStatus.connected){await calendarApi('disconnect');calendarStatus={connected:false};state.busy={};persist(false)}await accountAction('logout');close()}catch(err){fail(err.message)}break
+ case 'resetpassword':try{await accountAction('resetPassword',$('#authform').elements.email.value);notify('Prüfe dein E-Mail-Postfach')}catch(err){fail(err.message)}break
+ case 'apple':apple();break
+ case 'sync':close();await syncCalendar(true);notify(calendarStatus.message);break
+ case 'disconnect':if(confirm('iCloud-Verbindung trennen? Bestehende Kalendereinträge bleiben erhalten.')){try{await calendarApi('disconnect');calendarStatus={connected:false};state.busy={};changed()}catch(err){fail(err.message)}}break
+ case 'writecal':try{b.disabled=true;const r=await calendarApi('enable',{enabled:!calendarStatus.write});calendarStatus.write=r.write;apple();void syncCalendar(true)}catch(err){fail(err.message);b.disabled=false}break
+ }
 })
-
-document.addEventListener('click',event=>{
-  const b=event.target.closest('[data-action]')
-  if(!b||b.disabled) return
-  const {action,value:v=''}=b.dataset
-  if(Object.hasOwn(tabs,action)) return go(action)
-  switch(action) {
-    case 'close': close();break
-    case 'settings': settings();break
-    case 'login': login();break
-    case 'register': login(true);break
-    case 'resetPassword':case 'logout': auth(action);break
-    case 'new':case 'edit':edit(v);break
-    case 'remove':
-      if(confirm('Training aus dem Plan löschen? Gestartete Einheiten bleiben erhalten.')) {
-        state.plans=state.plans.filter(p=>p.id!==v);change('Training gelöscht')
-      }
-      break
-    case 'prev':case 'next': go('week',add(week,action==='next'?7:-7));break
-    case 'day': dayPanel(v);break
-    case 'hours': hours(v);break
-    case 'append': $('#slots').insertAdjacentHTML('beforeend',slot({start:1020,end:1140}));break
-    case 'drop': b.closest('.slot').remove();break
-    case 'reset': delete state.days[v];change();break
-    case 'off': state.days[v]=[];change('Tag freigehalten');break
-    case 'extra': extra(v);break
-    case 'pick': {
-      const p=state.plans.find(p=>p.id===v)
-      const start=Math.min(1440-p.minutes,selected===today()?timeOf(new Date()):720)
-      showSession({...p,day:selected,start,end:start+p.minutes})
-      break
-    }
-    case 'session': showSession(result.items[Number(v)]);break
-    case 'tick': tick(Number(v));break
-    case 'finish':
-      if(selected.sid && selected.checked.length===selected.exercises.length) {
-        selected.done=true;change('Training abgeschlossen ✓')
-      }
-      break
-    case 'discard':
-      if(selected.done) {selected.done=false;change('Training wieder geöffnet')}
-      else if(confirm('Diese Checkliste wirklich verwerfen?')) {
-        state.sessions=state.sessions.filter(s=>s.sid!==selected.sid);change('Fortschritt verworfen')
-      }
-      break
-    case 'apple': apple();break
-    case 'clearBusy':
-      if(confirm('Alle importierten Zeiten von diesem Gerät entfernen?')) { state.busy={};change() }
-      break
-    case 'export': download();break
-  }
+document.addEventListener('submit',async e=>{
+ e.preventDefault();const f=e.target,d=new FormData(f)
+ if(f.id==='planform'){
+  const t=d.get('type'),exercises=[...f.querySelectorAll('.flex-editor-row')].filter(r=>!r.querySelector('input').disabled&&r.querySelector('[name=exercise]').value.trim()).map(r=>{const kind=r.dataset.kind,n=Number(r.querySelector('[name=amount]').value);return {name:r.querySelector('[name=exercise]').value.trim(),kind,sets:kind==='cardio'?1:n,...(kind==='cardio'?{minutes:n}:{})}})
+  if(!d.get('title').trim()||!exercises.length||(t==='mixed'&&new Set(exercises.map(e=>e.kind)).size!==2)){notify('Bitte Name und Übungen für jede Trainingsart eingeben.');return}
+  const p={id:editing?.id||uid(),name:d.get('title').trim(),type:t,groups:d.getAll('group'),exercises}
+  state.plans=editing?.id?state.plans.map(x=>x.id===p.id?p:x):[...state.plans,p]
+  persist();view('training');notify('Trainingstag gespeichert');void syncCalendar()
+ }
+ if(f.id==='hoursform'){const start=mins(d.get('start')),end=mins(d.get('end'));if(start>=end)return fail('Endzeit muss nach Startzeit liegen.');const day=f.dataset.day;if(day)state.days[day]=[{start,end}];else state.hours=[{start,end}];changed()}
+ if(f.id==='sessionexercise'){const ex={name:d.get('title').trim(),sets:Number(d.get('sets')),kind:'strength',checks:Array(Number(d.get('sets'))).fill(false)};if(!ex.name)return fail('Bitte einen Namen eingeben.');const s=current(),i=f.dataset.index;if(i==='')s.exercises.push(ex);else s.exercises[Number(i)]=ex;changed()}
+ if(f.id==='authform'||f.id==='appleform'){
+  const b=f.querySelector('button[type=submit],button');b.disabled=true
+  try{if(f.id==='authform'){await accountAction(f.dataset.mode,d.get('email'),d.get('password'));close()}
+  else {const r=await calendarApi('connect',{email:d.get('email'),password:d.get('password')});calendarStatus={connected:true,write:r.write};close();await syncCalendar(true);render();notify(calendarStatus.message||'Kalender verbunden')}}
+  catch(err){fail(err.message);b.disabled=false}
+ }
 })
-
-function refresh() {
-  if(sheet.open) return
-  if(lastDay!==today()) {
-    if(week===monday(lastDay)) week=monday(today())
-    lastDay=today()
-  }
-  render()
-}
-document.addEventListener('visibilitychange',()=>{if(!document.hidden) refresh()})
-setInterval(refresh,60000)
 render()
 connect((info,remote)=>{
-  if (account.uid!==info.uid) {
-    close()
-    const guest=!account.uid?state:null
-    account=info
-    const local=read()
-    state=local
-    if(remote && remote.updated>=local.updated) state={...remote,busy:local.busy}
-    else if(info.uid && !local.updated && guest?.updated && remote===null) {
-      state=guest
-      localStorage.setItem(storageKey(),JSON.stringify(state))
-      localStorage.removeItem('swell.flex.v1.local')
-    }
-    if(info.uid && state.updated>0) {
-      localStorage.setItem(storageKey(),JSON.stringify(state))
-      if(remote===null || state.updated>remote?.updated) saveCloud(state)
-    }
-    go('home')
-  } else {
-    account=info
-    if(remote && remote.updated>state.updated) {
-      state={...remote,busy:state.busy}
-      localStorage.setItem(storageKey(),JSON.stringify(state))
-      close();render()
-    }
-    if($('#syncStatus')) $('#syncStatus').textContent=info.status
-  }
+ if(account.uid!==info.uid){const guest=account.uid?null:state;account=info;state=read();const migrated=migrate(remote);if(migrated&&migrated.updated>=state.updated)state={...migrated,busy:state.busy};else if(info.uid&&!state.updated&&guest?.updated&&remote===null)state=guest;localStorage.setItem(sk(),JSON.stringify(state));if(info.uid&&(remote===null||state.updated>(remote?.updated||0)))saveCloud(state);view('home')}
+ else{account=info;const migrated=migrate(remote);if(migrated&&migrated.updated>state.updated){state={...migrated,busy:state.busy};localStorage.setItem(sk(),JSON.stringify(state));if(sub!=='editor'&&!$('#modal').innerHTML)render()}if($('#syncStatus'))$('#syncStatus').textContent=info.status}
 })
-
-
-if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('/flex/worker.js',{scope:'/flex',updateViaCache:'none'})
-    .catch(()=>console.warn('Offline-Modus nicht verfügbar'))
-}
+calendarApi('status').then(r=>{calendarStatus=r;if(r.connected)void syncCalendar();}).catch(()=>{})
+setInterval(()=>{if(!document.hidden)void syncCalendar()},300000)
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(sub!=='editor'&&sub!=='session'&&!$('#modal').innerHTML)render();void syncCalendar()}})
+if('serviceWorker'in navigator)navigator.serviceWorker.register('/flex/worker.js',{scope:'/flex',updateViaCache:'none'}).catch(()=>{})
