@@ -3,6 +3,13 @@
   "trailingSlash": false,
   "headers": [
     {
+      "source": "/flex/worker.js",
+      "headers": [
+        { "key": "Service-Worker-Allowed", "value": "/flex" },
+        { "key": "Cache-Control", "value": "public, max-age=0, must-revalidate" }
+      ]
+    },
+    {
       "source": "/index.html",
       "headers": [
         { "key": "Cache-Control", "value": "public, max-age=0, must-revalidate" }
@@ -28,6 +35,7 @@
     }
   ],
   "rewrites": [
+    { "source": "/flex", "destination": "/flex/index.html" },
     { "source": "/apple-touch-icon.png", "destination": "/icons/apple-touch-icon.png" }
   ]
 }

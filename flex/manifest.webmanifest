@@ -1,0 +1,12 @@
+{
+  "name":"SWELL · Trainingsplan",
+  "short_name":"SWELL",
+  "lang":"de-CH",
+  "id":"/flex",
+  "start_url":"/flex",
+  "scope":"/flex",
+  "display":"standalone",
+  "background_color":"#14131a",
+  "theme_color":"#14131a",
+  "icons":[{"src":"/flex/icon.png","sizes":"512x512","type":"image/png","purpose":"any maskable"}]
+}
