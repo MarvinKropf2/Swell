@@ -637,7 +637,7 @@ function mergeRemote(remote,local){
  return primary;
 }
 function refreshCloudView(){render();if(!view.settingsOpen)return;const account=$('#settings-account');if(!account)return;if(account.dataset.cloudAccount!==(cloud.uid||'')){openSettings();return}const status=$('#cloud-status');if(status&&status.textContent!==cloud.status)status.textContent=cloud.status;const dot=$('#cloud-status-dot');dot?.classList.toggle('on',cloud.synced&&cloud.status==='Mit Konto verbunden');const host=$('#cloud-retry-host');if(host){const markup=cloudNeedsRetry()?`<button class="secondary full" data-cloud-retry ${cloud.reconnecting?'disabled':''}>${cloud.reconnecting?'Verbindung wird geprüft …':'Erneut synchronisieren'}</button>`:'';if(host.innerHTML!==markup)host.innerHTML=markup}}
-function cloudFailureStatus(error){const code=String(error?.code||'').replace(/^firestore\//,''),message=String(error?.message||error?.name||'').replace(/\s+/g,' ').slice(0,100);if(!navigator.onLine)return 'Offline · Lokal gespeichert';if(code==='permission-denied')return 'Datenbankzugriff nicht freigegeben';if(code==='not-found')return 'Firestore-Datenbank nicht gefunden';if(code==='unauthenticated')return 'Anmeldung abgelaufen · erneut anmelden';if(code==='unavailable'||code==='deadline-exceeded')return `Firebase nicht erreichbar (${code}) · Lokal gespeichert`;return `Sync-Fehler · ${code||message||'unbekannt'} · Lokal gespeichert`}
+function cloudFailureStatus(error){const code=String(error?.code||'').replace(/^firestore\//,''),message='';if(!navigator.onLine)return 'Offline · Lokal gespeichert';if(code==='permission-denied')return 'Datenbankzugriff nicht freigegeben';if(code==='not-found')return 'Firestore-Datenbank nicht gefunden';if(code==='unauthenticated')return 'Anmeldung abgelaufen · erneut anmelden';if(code==='unavailable'||code==='deadline-exceeded')return `Firebase nicht erreichbar (${code}) · Lokal gespeichert`;return `Sync-Fehler · ${code||'unbekannt'} · Lokal gespeichert`}
 async function setupCloud(){
  if(!cloud.configured)return;
  try{
@@ -650,7 +650,7 @@ async function setupCloud(){
   ]);
   const firebaseApp=app.initializeApp(window.SWELL_FIREBASE_CONFIG);
   cloud.auth=auth.getAuth(firebaseApp);
-  try{cloud.firestore=firestore.initializeFirestore(firebaseApp,{localCache:firestore.persistentLocalCache({tabManager:firestore.persistentMultipleTabManager()})})}
+  try{cloud.firestore=firestore.initializeFirestore(firebaseApp,{localCache:firestore.memoryLocalCache()})}
   catch{cloud.firestore=firestore.getFirestore(firebaseApp)}
   cloud.api={auth,firestore};
   cloud.status='Nicht angemeldet';refreshCloudView();
@@ -683,14 +683,14 @@ async function setupCloud(){
   auth.onAuthStateChanged(cloud.auth,connectUser);
   window.addEventListener('online',()=>{if(cloud.auth.currentUser&&!cloud.synced)void connectUser(cloud.auth.currentUser);else if(cloud.synced)queueCloudWrite()});
   window.addEventListener('offline',()=>{if(cloud.uid){cloud.status='Offline · Lokal gespeichert';if(view.settingsOpen)openSettings()}});
- }catch(e){console.error('Firebase init failed',e);cloud.status='Firebase konnte nicht geladen werden';refreshCloudView()}
+ }catch(e){console.error('Firebase init failed');cloud.status='Firebase konnte nicht geladen werden';refreshCloudView()}
 }
 function queueCloudWrite(){clearTimeout(cloud.writeTimer);cloud.writeTimer=setTimeout(async()=>{
  if(!cloud.uid||!cloud.synced||!cloud.firestore)return;
  const account=cloud.uid,copy=cloudPayload(state),ref=cloud.api.firestore.doc(cloud.firestore,'users',account,'swellData','current');
  cloud.status=navigator.onLine?'Wird synchronisiert':'Offline · Lokal gespeichert';if(view.settingsOpen)openSettings();
  try{await cloud.api.firestore.setDoc(ref,{state:copy,updatedAt:cloud.api.firestore.serverTimestamp()});if(cloud.uid===account){cloud.status='Mit Konto verbunden';if(view.settingsOpen)openSettings()}}
- catch(e){console.error('SWELL Firebase save',e);if(cloud.uid===account){cloud.status='Sync-Fehler · Lokal gespeichert';if(view.settingsOpen)openSettings()}}
+ catch(e){console.error('SWELL Firebase save');if(cloud.uid===account){cloud.status='Sync-Fehler · Lokal gespeichert';if(view.settingsOpen)openSettings()}}
  },1100)}
 async function cloudAction(){
  if(!cloud.configured){toast('Firebase muss zuerst konfiguriert werden');return}
@@ -704,7 +704,7 @@ async function cloudAction(){
    provider.setCustomParameters({prompt:'select_account'});
    await cloud.api.auth.signInWithPopup(cloud.auth,provider);
   }
- }catch(e){console.error('Firebase auth',e);if(e.code==='auth/popup-closed-by-user'||e.code==='auth/cancelled-popup-request')return;toast(e.code==='auth/popup-blocked'?'Bitte Pop-ups für SWELL in Safari erlauben und erneut anmelden':e.code==='auth/unauthorized-domain'?'Diese SWELL-Adresse muss in Firebase freigegeben werden':'Google-Anmeldung fehlgeschlagen. Bitte Verbindung prüfen.')}finally{cloud.authBusy=false}
+ }catch(e){console.error('Firebase auth');if(e.code==='auth/popup-closed-by-user'||e.code==='auth/cancelled-popup-request')return;toast(e.code==='auth/popup-blocked'?'Bitte Pop-ups für SWELL in Safari erlauben und erneut anmelden':e.code==='auth/unauthorized-domain'?'Diese SWELL-Adresse muss in Firebase freigegeben werden':'Google-Anmeldung fehlgeschlagen. Bitte Verbindung prüfen.')}finally{cloud.authBusy=false}
 }
 
 function cloudDocId(kind,id){return `${kind}_${encodeURIComponent(String(id))}`}
@@ -796,7 +796,7 @@ async function flushCloudWrites(){
  })();
  cloud.writePromise=task;
  try{await task;if(cloud.uid===account){cloud.status='Mit Konto verbunden';if(view.settingsOpen)refreshCloudView()}}
- catch(error){console.error('SWELL granular Firebase save',error);if(cloud.uid===account){cloud.status=cloudFailureStatus(error);if(view.settingsOpen)refreshCloudView()}}
+ catch(error){console.error('SWELL granular Firebase save');if(cloud.uid===account){cloud.status=cloudFailureStatus(error);if(view.settingsOpen)refreshCloudView()}}
  finally{if(cloud.writePromise===task)cloud.writePromise=null;cloud.writing=false;if(cloud.pendingWrite){cloud.pendingWrite=false;queueCloudWrite()}else if(cloud.uid===account&&cloudDocumentsDiffer(cloudDocsForState(state),cloud.baselineDocs||new Map()))queueCloudWrite()}
 }
 function queueCloudWrite(){clearTimeout(cloud.writeTimer);cloud.writeTimer=setTimeout(()=>void flushCloudWrites(),800)}
@@ -806,7 +806,7 @@ setupCloud=async function setupCloudRecords(){
   cloud.ready=false;cloud.status='Firebase wird verbunden';refreshCloudView();const version='11.10.0';
   const [app,auth,firestore]=await Promise.all([import(`https://www.gstatic.com/firebasejs/${version}/firebase-app.js`),import(`https://www.gstatic.com/firebasejs/${version}/firebase-auth.js`),import(`https://www.gstatic.com/firebasejs/${version}/firebase-firestore.js`)]);
   const firebaseApp=app.initializeApp(window.SWELL_FIREBASE_CONFIG);cloud.auth=auth.getAuth(firebaseApp);
-  try{cloud.firestore=firestore.initializeFirestore(firebaseApp,{localCache:firestore.persistentLocalCache({tabManager:firestore.persistentMultipleTabManager()})})}catch{cloud.firestore=firestore.getFirestore(firebaseApp)}cloud.api={auth,firestore};cloud.status='Nicht angemeldet';refreshCloudView();
+  try{cloud.firestore=firestore.initializeFirestore(firebaseApp,{localCache:firestore.memoryLocalCache()})}catch{cloud.firestore=firestore.getFirestore(firebaseApp)}cloud.api={auth,firestore};cloud.status='Nicht angemeldet';refreshCloudView();
   const connectUser=async user=>{
    clearTimeout(cloud.writeTimer);cloud.unsubscribe?.();cloud.unsubscribe=null;cloud.uid=user?.uid||null;cloud.user=user||null;cloud.synced=false;cloud.ready=false;cloud.baselineDocs=new Map();
    if(!user){cloud.status='Nicht angemeldet';cloud.ready=true;refreshCloudView();maybePromptReadiness();return}
@@ -823,7 +823,7 @@ setupCloud=async function setupCloudRecords(){
      if(legacy&&Number(legacy.modifiedAt||0)>Number(remote.legacyStateModifiedAt||0)){const upgraded=normalizeState(mergeRemote(legacy,remote));upgraded.legacyStateModifiedAt=Number(legacy.modifiedAt)||0;next=mergeCloudState(remote,upgraded)}else next=mergeCloudState(remote,state);
      const changed=stableCloudJson(cloudPayload(next))!==stableCloudJson(cloudPayload(state));if(changed){state=normalizeState(next);localSave();view.selectedPlanId=state.activePlanId;clearAutoReadinessIfSynced();refreshCloudView()}if(cloudDocumentsDiffer(cloudDocsForState(state),latest))queueCloudWrite();
     },error=>{cloud.status=cloudFailureStatus(error);refreshCloudView()});
-   }catch(error){if(cloud.uid!==user.uid)return;console.error('SWELL Firebase initial sync failed',error);cloud.ready=true;cloud.status=cloudFailureStatus(error);refreshCloudView();if(error.code==='permission-denied')toast('Firebase-Datenbankregeln prüfen');maybePromptReadiness()}
+   }catch(error){if(cloud.uid!==user.uid)return;console.error('SWELL Firebase initial sync failed');cloud.ready=true;cloud.status=cloudFailureStatus(error);refreshCloudView();if(error.code==='permission-denied')toast('Firebase-Datenbankregeln prüfen');maybePromptReadiness()}
   };
   cloud.reconnect=()=>cloud.auth?.currentUser?connectUser(cloud.auth.currentUser):Promise.resolve();
   auth.onAuthStateChanged(cloud.auth,connectUser);
@@ -831,16 +831,16 @@ setupCloud=async function setupCloudRecords(){
   window.addEventListener('online',reconnectIfNeeded);
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')reconnectIfNeeded()});
   window.addEventListener('offline',()=>{if(cloud.uid){cloud.status='Offline · Lokal gespeichert';if(view.settingsOpen)refreshCloudView()}});
- }catch(error){console.error('Firebase init failed',error);cloud.ready=true;cloud.status='Firebase konnte nicht geladen werden';refreshCloudView();maybePromptReadiness()}
+ }catch(error){console.error('Firebase init failed');cloud.ready=true;cloud.status='Firebase konnte nicht geladen werden';refreshCloudView();maybePromptReadiness()}
 };
 cloudAction=async function cloudActionRecords(){
  if(!cloud.configured){toast('Firebase muss zuerst konfiguriert werden');return}if(!cloud.auth){toast('Firebase wird vorbereitet');return}if(cloud.authBusy)return;cloud.authBusy=true;
  try{if(cloud.uid){clearTimeout(cloud.writeTimer);if(cloud.synced&&navigator.onLine)await flushCloudWrites();await cloud.api.auth.signOut(cloud.auth)}else{const provider=new cloud.api.auth.GoogleAuthProvider();provider.setCustomParameters({prompt:'select_account'});await cloud.api.auth.signInWithPopup(cloud.auth,provider)}}
- catch(error){console.error('Firebase auth',error);if(error.code==='auth/popup-closed-by-user'||error.code==='auth/cancelled-popup-request')return;toast(error.code==='auth/popup-blocked'?'Bitte Pop-ups für SWELL in Safari erlauben und erneut anmelden':error.code==='auth/unauthorized-domain'?'Diese SWELL-Adresse muss in Firebase freigegeben werden':'Google-Anmeldung fehlgeschlagen. Bitte Verbindung prüfen.')}
+ catch(error){console.error('Firebase auth');if(error.code==='auth/popup-closed-by-user'||error.code==='auth/cancelled-popup-request')return;toast(error.code==='auth/popup-blocked'?'Bitte Pop-ups für SWELL in Safari erlauben und erneut anmelden':error.code==='auth/unauthorized-domain'?'Diese SWELL-Adresse muss in Firebase freigegeben werden':'Google-Anmeldung fehlgeschlagen. Bitte Verbindung prüfen.')}
  finally{cloud.authBusy=false}
 };
 
-try{document.documentElement.classList.add('js');render();if(updateRestore)requestAnimationFrame(()=>window.scrollTo({top:Number(updateRestore.scrollY)||0,behavior:'instant'}));else setTimeout(maybePromptReadiness,250)}catch(e){document.documentElement.classList.remove('is-booting','is-updating');console.error('SWELL failed:',e);$('#page').innerHTML='<div class="card"><h2>Vorschau</h2><p>Bitte über Safari öffnen, JavaScript wird benötigt.</p></div>'}
+try{document.documentElement.classList.add('js');render();if(updateRestore)requestAnimationFrame(()=>window.scrollTo({top:Number(updateRestore.scrollY)||0,behavior:'instant'}));else setTimeout(maybePromptReadiness,250)}catch(e){document.documentElement.classList.remove('is-booting','is-updating');console.error('SWELL failed:');$('#page').innerHTML='<div class="card"><h2>Vorschau</h2><p>Bitte über Safari öffnen, JavaScript wird benötigt.</p></div>'}
 setInterval(maybePromptReadiness,30000);
 function rememberUpdateLocation(){try{sessionStorage.setItem(UPDATE_RESTORE_KEY,JSON.stringify({at:Date.now(),tab:state.tab,scrollY:window.scrollY,view:{showPlans:view.showPlans,showWeek:view.showWeek,planBuilder:view.planBuilder,sessionOpen:view.sessionOpen,dayDetail:view.dayDetail,selectedPlanId:view.selectedPlanId}}))}catch{}}
 function showUpdateSkeleton(){rememberUpdateLocation();document.documentElement.classList.add('is-updating')}
@@ -850,7 +850,7 @@ async function registerWorker(){
  let refreshing=false;
  navigator.serviceWorker.addEventListener('controllerchange',()=>{if(refreshing)return;refreshing=true;showUpdateSkeleton();setTimeout(()=>location.reload(),220)});
  try{
-  const registration=await navigator.serviceWorker.register('/sw.js?v=60.3',{updateViaCache:'none'});
+  const registration=await navigator.serviceWorker.register('/sw.js?v=61-security',{updateViaCache:'none'});
   await registration.update();
   const worker=registration.installing||registration.waiting;
   if(worker){
@@ -860,7 +860,7 @@ async function registerWorker(){
    setTimeout(()=>{if(!refreshing)releaseBootSkeleton(120)},4000);
   }else releaseBootSkeleton(120);
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')void registration.update()});
- }catch(error){releaseBootSkeleton(120);console.warn('Offline-Modus nicht verfügbar',error)}
+ }catch(error){releaseBootSkeleton(120);console.warn('Offline-Modus nicht verfügbar')}
 }
 if('serviceWorker' in navigator)window.addEventListener('load',()=>void registerWorker());
 else releaseBootSkeleton(80);

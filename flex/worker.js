@@ -1,4 +1,4 @@
-const CACHE='swell-flex-v3'
+const CACHE='swell-flex-v4-security'
 const files=['/flex','/flex/style.css?v=3','/flex/app.mjs?v=3','/flex/weekly.mjs',
   '/flex/planner.mjs','/flex/cloud.mjs?v=3',
   '/flex/manifest.webmanifest','/icons/swell-icon-192.png','/icons/swell-icon-512.png','/icons/apple-touch-icon.png','/icons/swell-icon.svg','/firebase-config.js']

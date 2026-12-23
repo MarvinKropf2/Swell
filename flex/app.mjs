@@ -103,21 +103,23 @@ function modExercise(i){
  modal(e?'Übung austauschen':'Übung hinzufügen','<form id="sessionexercise" data-index="'+i+'"><label class="flex-field">Name<input name="title" required maxlength="80" value="'+esc(e?.name||'')+'"></label><label class="flex-field">Sätze<input type="number" name="sets" min="1" max="15" required value="'+(e?.sets||3)+'"></label><button class="primary full">Speichern</button></form>')
 }
 const calendarApi=async(action,body={})=>{
- const response=await fetch('/api/flex-calendar',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...body})})
+ const response=await fetch('/api/flex-calendar',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...body})})
  const result=await response.json()
  if(!response.ok)throw Error(result.error||'Kalender nicht erreichbar')
  return result
 }
 function apple(){
  const connected=calendarStatus.connected
- modal('Apple Kalender',connected?'<div class="card"><h3>iCloud verbunden</h3><p class="sub">'+esc(calendarStatus.message||'Deine iCloud-Kalender werden beim Öffnen und regelmässig während der Nutzung aktualisiert.')+'</p>'+btn('sync','Jetzt synchronisieren','primary full')+btn('disconnect','Verbindung trennen','secondary full')+'</div><div class="card"><h3>Trainings in Apple Kalender</h3><p class="sub">Ein eigener Kalender «Swellflex» wird erstellt. Nur dessen App-Termine werden aktualisiert.</p>'+btn('writecal',calendarStatus.write?'Automatische Einträge deaktivieren':'Automatische Einträge aktivieren','secondary full')+'</div>':'<p class="sub">Verbinde deine iCloud-Kalender einmalig. Erstelle dazu ein App-spezifisches Passwort in deinem <a href="https://account.apple.com" target="_blank" rel="noopener">Apple Account</a> unter Anmeldung und Sicherheit. Dein normales Apple Passwort wird nicht benötigt.</p><form id="appleform"><label class="flex-field">Apple Account E-Mail<input type="email" name="email" required autocomplete="username"></label><label class="flex-field">App-spezifisches Passwort<input type="password" name="password" required autocomplete="new-password" placeholder="xxxx-xxxx-xxxx-xxxx"></label><button class="primary full">Kalender verbinden</button></form><p class="sub">Die Verbindung wird verschlüsselt gespeichert. Nur belegte Zeiten werden an Swellflex übergeben. Kalender, die nicht in iCloud liegen, können nicht gelesen werden.</p>')
+ modal('Apple Kalender',connected?'<div class="card"><h3>iCloud verbunden</h3><p class="sub">'+esc(calendarStatus.message||'Deine iCloud-Kalender werden beim Öffnen und regelmässig während der Nutzung aktualisiert.')+'</p>'+btn('sync','Jetzt synchronisieren','primary full')+btn('disconnect','Verbindung trennen','secondary full')+'</div><div class="card"><h3>Trainings in Apple Kalender</h3><p class="sub">Ein eigener Kalender «Swellflex» wird erstellt. Nur dessen App-Termine werden aktualisiert.</p>'+btn('writecal',calendarStatus.write?'Automatische Einträge deaktivieren':'Automatische Einträge aktivieren','secondary full')+'</div>':'<p class="sub">Verbinde deine iCloud-Kalender einmalig. Erstelle dazu ein App-spezifisches Passwort in deinem <a href="https://account.apple.com" target="_blank" rel="noopener noreferrer">Apple Account</a> unter Anmeldung und Sicherheit. Dein normales Apple Passwort wird nicht benötigt.</p><form id="appleform"><label class="flex-field">Apple Account E-Mail<input type="email" name="email" required autocomplete="username"></label><label class="flex-field">App-spezifisches Passwort<input type="password" name="password" required autocomplete="new-password" placeholder="xxxx-xxxx-xxxx-xxxx"></label><button class="primary full">Kalender verbinden</button></form><p class="sub">Die Verbindung wird verschlüsselt gespeichert. Nur belegte Zeiten werden an Swellflex übergeben. Kalender, die nicht in iCloud liegen, können nicht gelesen werden.</p>')
 }
 async function syncCalendar(force=false){
  if(syncing||(!force&&!calendarStatus.connected))return
  syncing=true
  try{
+  const startedFor=account.uid, startedState=state
   const from=monday(today()),to=add(from,35)
   const r=await calendarApi('sync',{from,to,zone:Intl.DateTimeFormat().resolvedOptions().timeZone})
+  if(account.uid!==startedFor||state!==startedState)return
   calendarStatus={connected:true,write:r.write,message:'Zuletzt synchronisiert · '+new Date().toLocaleTimeString('de-CH',{hour:'2-digit',minute:'2-digit'})}
   if(JSON.stringify(state.busy)!==JSON.stringify(r.busy)){state.busy=r.busy;persist(false)}
   if(!$('#modal').innerHTML&&sub!=='editor'&&sub!=='session')render()
