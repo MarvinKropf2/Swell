@@ -129,3 +129,72 @@ html[data-visual="apple"] .nav{grid-template-columns:repeat(3,1fr)}
 .flex-date{font-size:13px;color:var(--muted)}
 .flex-plan-card{margin-bottom:12px}.flex-plan-card .primary{margin-top:12px}
 .flex-editor-actions .pill{width:auto;flex:0 0 auto;min-height:32px}.flex-field select{min-height:43px}.day-card .secondary.full{margin-top:12px}.flex-stack .card+.card{margin-top:0}#planform [hidden]{display:none!important}.nav button{min-height:55px}
+
+
+/* Flex spacing: retain Swell's visual styling and give related controls room. */
+:root{--flex-space-sm:8px;--flex-space:12px;--flex-space-md:16px;--flex-space-lg:24px}
+#page h1{overflow-wrap:anywhere}
+#page .section{margin-top:var(--flex-space-lg);margin-bottom:var(--flex-space-md);gap:var(--flex-space)}
+#page .main-card>.sub+.full{margin-top:var(--flex-space-md)}
+#page .view-enter>.back-btn,#page .view-enter>.between:has(>.back-btn){margin-bottom:var(--flex-space)}
+#page .view-enter>.card+.full{margin-top:var(--flex-space-md)}
+#page .view-enter>.card+.card{margin-top:var(--flex-space-md)}
+#page .card h3+.sub{margin-top:4px}
+.day-plan+.day-plan{margin-top:var(--flex-space-md);padding-top:var(--flex-space-md)}
+.day-plan .grow h3,.day-card h3,.exercise-row strong{overflow-wrap:anywhere}
+.flex-daycard{margin-top:var(--flex-space-md)}
+.flex-day-entry{margin-top:var(--flex-space)}
+.flex-day-entry+.flex-day-entry{border-top:1px solid var(--bd);margin-top:var(--flex-space-md);padding-top:var(--flex-space-md)}
+.flex-day-entry .daytitle{margin:0}
+.flex-day-entry>.sub{margin-top:var(--flex-space-sm)}
+.flex-day-entry .day-start-actions{gap:var(--flex-space);margin:var(--flex-space-md) 0 0}
+.flex-day-entry .secondary.full{margin-top:var(--flex-space-md)}
+.flex-day-actions{gap:var(--flex-space);margin-top:var(--flex-space-md)}
+.flex-day-actions:empty{display:none}
+.flex-day-actions+.sub{margin-top:var(--flex-space)}
+.flex-week-controls{gap:var(--flex-space-sm)}
+.month-head{gap:var(--flex-space);margin-bottom:var(--flex-space-md)}
+.cal-legend{gap:var(--flex-space-sm) var(--flex-space-md);margin-top:var(--flex-space-md)}
+.flex-workout-actions{display:grid;gap:var(--flex-space);margin-top:var(--flex-space-lg)}
+.flex-workout-actions .flex-danger-action{margin-top:var(--flex-space-sm)}
+.flex-danger-action{color:#efaaa6}
+.flex-setrow{gap:var(--flex-space);padding:0;flex-wrap:wrap}
+.flex-setrow .grow{flex:1 1 110px}
+.flex-setrow .sub{display:block;margin-top:4px}
+.flex-sets{gap:var(--flex-space-sm);flex:0 1 auto;min-width:0}
+.flex-sets .set-toggle{width:42px;height:42px}
+.workout-ex-card .flex-editor-actions{gap:var(--flex-space-sm);margin-top:var(--flex-space-md)}
+.workout-ex-card .flex-editor-actions .pill{min-height:36px}
+.workout-ex-card{margin:var(--flex-space-md) 0}
+.flex-field{gap:var(--flex-space-sm);margin:0}
+#planform>.card{display:grid;gap:var(--flex-space-md)}
+#groups>.sub{margin-bottom:var(--flex-space-sm)}
+.flex-groups{gap:var(--flex-space-sm)}
+.flex-groups label{min-height:36px;gap:6px}
+#strengthrows,#cardiorows{display:grid;gap:var(--flex-space)}
+.flex-editor-row{margin:0;gap:var(--flex-space-sm);grid-template-columns:minmax(0,1fr) 62px 40px}
+.flex-editor-row .icon-btn{width:40px}
+#strengthrows+.full,#cardiorows+.full{margin-top:var(--flex-space-md)}
+.flex-form-note{margin:var(--flex-space-md) 0}
+.flex-stack{gap:var(--flex-space-md);margin-top:0}
+#modal .sheet>h2{margin:var(--flex-space) 0 var(--flex-space-lg)}
+.flex-stack>.card>h3+.sub{margin-top:6px}
+.flex-stack>.card>.sub+.full{margin-top:var(--flex-space-md)}
+.flex-stack>.card>.full+.full{margin-top:var(--flex-space)}
+.flex-stack form{display:grid;gap:var(--flex-space-md)}
+.flex-stack form>.text-btn+.text-btn{margin-top:-4px}
+.flex-stack .flex-hours{gap:var(--flex-space)}
+.flex-stack .flex-hours .flex-field{min-width:0}
+.flex-stack .settings-account{gap:var(--flex-space-md)}
+.flex-stack .settings-account .grow{gap:6px}
+.flex-stack>.card>.day-item{padding:var(--flex-space) 0}
+.flex-stack>.card>.day-item:first-child{padding-top:0}
+.flex-stack>.card>.day-item:last-child{padding-bottom:0}
+.flex-error[hidden]{display:none!important}
+@media(max-width:370px){
+  .flex-day-entry .day-start-actions{flex-wrap:wrap}
+  .flex-day-entry .day-start-actions>*{flex:1 1 100%}
+  .flex-setrow .flex-sets{justify-content:flex-start}
+  .flex-week-controls{gap:4px}
+  .flex-editor-row{grid-template-columns:minmax(0,1fr) 52px 40px}
+}
