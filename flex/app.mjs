@@ -111,13 +111,21 @@ function modExercise(i){
 }
 const calendarApi=async(action,body={})=>{
  const response=await fetch('/api/flex-calendar',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...body})})
- const result=await response.json()
+ const result=await response.json().catch(()=>null)
+ if(!result)throw Error('Der Kalenderdienst antwortet nicht. Bitte versuche es nochmals.')
  if(!response.ok)throw Error(result.error||'Kalender nicht erreichbar')
  return result
 }
+// Clean pasted formatting before the browser validates the email field.
+document.addEventListener('input',({target})=>{
+ if(target.form?.id==='appleform'&&target.name==='email'){
+  const email=target.value.replace(/[\u200b-\u200f\u2060\ufeff]/g,'').trim()
+  if(email!==target.value)target.value=email
+ }
+})
 function apple(){
  const connected=calendarStatus.connected
- modal('Apple Kalender',connected?'<div class="card"><h3>iCloud verbunden</h3><p class="sub">'+esc(calendarStatus.message||'Deine iCloud-Kalender werden beim Öffnen und während der Nutzung jede Minute aktualisiert.')+'</p>'+btn('sync','Jetzt synchronisieren','primary full')+btn('disconnect','Verbindung trennen','secondary full flex-danger-action')+'</div><div class="card"><h3>Trainings in Apple Kalender</h3><p class="sub">Ein eigener Kalender «Swellflex» wird erstellt. Empfohlene Trainingstage werden als ganztägige, nicht blockierende Einträge gespeichert.</p>'+btn('writecal',calendarStatus.write?'Automatische Einträge deaktivieren':'Automatische Einträge aktivieren','secondary full')+'</div>':'<p class="sub">Verbinde deine iCloud-Kalender einmalig. Erstelle dazu ein App-spezifisches Passwort in deinem <a href="https://account.apple.com" target="_blank" rel="noopener">Apple Account</a> unter Anmeldung und Sicherheit. Dein normales Apple Passwort wird nicht benötigt.</p><form id="appleform"><label class="flex-field">Apple Account E-Mail<input type="email" name="email" required autocomplete="username"></label><label class="flex-field">App-spezifisches Passwort<input type="password" name="password" required autocomplete="new-password" placeholder="xxxx-xxxx-xxxx-xxxx"></label><button class="primary full">Kalender verbinden</button></form><p class="sub">Die Verbindung wird verschlüsselt gespeichert. Nur belegte Zeiten werden an Swellflex übergeben. Kalender, die nicht in iCloud liegen, können nicht gelesen werden.</p>')
+ modal('Apple Kalender',connected?'<div class="card"><h3>iCloud verbunden</h3><p class="sub">'+esc(calendarStatus.message||'Deine iCloud-Kalender werden beim Öffnen und während der Nutzung jede Minute aktualisiert.')+'</p>'+btn('sync','Jetzt synchronisieren','primary full')+btn('disconnect','Verbindung trennen','secondary full flex-danger-action')+'</div><div class="card"><h3>Trainings in Apple Kalender</h3><p class="sub">Ein eigener Kalender «Swellflex» wird erstellt. Empfohlene Trainingstage werden als ganztägige, nicht blockierende Einträge gespeichert.</p>'+btn('writecal',calendarStatus.write?'Automatische Einträge deaktivieren':'Automatische Einträge aktivieren','secondary full')+'</div>':'<p class="sub">Verbinde deine iCloud-Kalender einmalig. Erstelle dazu ein App-spezifisches Passwort in deinem <a href="https://account.apple.com" target="_blank" rel="noopener">Apple Account</a> unter Anmeldung und Sicherheit. Dein normales Apple Passwort wird nicht benötigt.</p><form id="appleform"><label class="flex-field">Apple Account E-Mail<input type="email" name="email" autocapitalize="none" autocorrect="off" spellcheck="false" required autocomplete="username"></label><label class="flex-field">App-spezifisches Passwort<input type="password" name="password" required autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="xxxx-xxxx-xxxx-xxxx"></label><button class="primary full">Kalender verbinden</button></form><p class="sub">Die Verbindung wird verschlüsselt gespeichert. Nur belegte Zeiten werden an Swellflex übergeben. Kalender, die nicht in iCloud liegen, können nicht gelesen werden.</p>')
 }
 async function syncCalendar(force=false){
  if(syncing||(!force&&!calendarStatus.connected))return
@@ -133,8 +141,11 @@ async function syncCalendar(force=false){
    const items=[0,7,14,21].flatMap(offset=>getWeek(add(from,offset)).items).filter(s=>s.day>=today())
    await calendarApi('write',{from:today(),to:add(from,28),events:items.map(s=>({id:s.id,day:s.day,name:s.name,allDay:true})),zone:Intl.DateTimeFormat().resolvedOptions().timeZone})
   }
- }catch(e){calendarStatus.message=e.message;if(force)notify(e.message);if(sub!=='editor'&&sub!=='session'&&!$('#modal').innerHTML)render()}
- finally{syncing=false}
+ }catch(e){
+  calendarStatus.message='Kalenderabgleich fehlgeschlagen. '+e.message
+  if(force)notify(calendarStatus.message)
+  if(sub!=='editor'&&sub!=='session'&&!$('#modal').innerHTML)render()
+ }finally{syncing=false}
 }
 function changed(t){persist();close();render();if(t)notify(t);if(calendarStatus.connected)void syncCalendar()}
 function current(){return state.sessions.find(s=>s.sid===sessionId)}
@@ -204,11 +215,33 @@ document.addEventListener('submit',async e=>{
  }
  if(f.id==='hoursform'){const start=mins(d.get('start')),end=mins(d.get('end'));if(start>=end)return fail('Endzeit muss nach Startzeit liegen.');const day=f.dataset.day;if(day)state.days[day]=[{start,end}];else state.hours=[{start,end}];changed()}
  if(f.id==='sessionexercise'){const ex={name:d.get('title').trim(),sets:Number(d.get('sets')),kind:'strength',checks:Array(Number(d.get('sets'))).fill(false)};if(!ex.name)return fail('Bitte einen Namen eingeben.');const s=current(),i=f.dataset.index;if(i==='')s.exercises.push(ex);else {const old=s.exercises[Number(i)];s.exercises[Number(i)]=old.kind==='cardio'?{...ex,kind:'cardio',minutes:old.minutes,sets:1,checks:[false]}:ex}changed()}
- if(f.id==='authform'||f.id==='appleform'){
+ if(f.id==='authform'){
   const b=f.querySelector('button[type=submit],button');b.disabled=true
-  try{if(f.id==='authform'){await accountAction(f.dataset.mode,d.get('email'),d.get('password'));if(f.dataset.mode==='link')accountHub();else close()}
-  else {const r=await calendarApi('connect',{email:d.get('email'),password:d.get('password')});calendarStatus={connected:true,write:r.write};close();await syncCalendar(true);render();notify(calendarStatus.message||'Kalender verbunden')}}
+  try{await accountAction(f.dataset.mode,d.get('email'),d.get('password'));if(f.dataset.mode==='link')accountHub();else close()}
   catch(err){fail(err.message);b.disabled=false}
+ }
+ if(f.id==='appleform'){
+  const b=f.querySelector('button')
+  if(b.disabled)return
+  b.disabled=true
+  b.textContent='Verbindung wird hergestellt …'
+  f.parentElement.querySelector('.flex-error').hidden=true
+  try{
+   const r=await calendarApi('connect',{email:d.get('email'),password:d.get('password')})
+   calendarStatus={connected:true,write:r.write,message:'Kalender wird synchronisiert …'}
+  }catch(err){
+   b.textContent='Kalender verbinden'
+   b.disabled=false
+   if(f.isConnected)fail(err.message)
+   else notify(err.message)
+   return
+  }
+  f.reset()
+  if(f.isConnected)close()
+  render()
+  notify('iCloud verbunden. Kalender wird synchronisiert …')
+  await syncCalendar(true)
+  notify(calendarStatus.message)
  }
 })
 render()
@@ -216,7 +249,7 @@ connect((info,remote)=>{
  if(account.uid!==info.uid){const guest=account.uid?null:state;account=info;state=read();const migrated=migrate(remote);if(migrated&&migrated.updated>=state.updated)state={...migrated,busy:state.busy};else if(info.uid&&!state.updated&&guest?.updated&&remote===null)state=guest;localStorage.setItem(sk(),JSON.stringify(state));if(info.uid&&(remote===null||state.updated>(remote?.updated||0)))saveCloud(state);view('home')}
  else{account=info;const migrated=migrate(remote);if(migrated&&migrated.updated>state.updated){state={...migrated,busy:state.busy};localStorage.setItem(sk(),JSON.stringify(state));if(sub!=='editor'&&!$('#modal').innerHTML)render()}if($('#syncStatus'))$('#syncStatus').textContent=info.status}
 })
-calendarApi('status').then(r=>{calendarStatus=r;if(r.connected)void syncCalendar();}).catch(()=>{})
+calendarApi('status').then(r=>{if(!calendarStatus.connected&&r.connected){calendarStatus=r;void syncCalendar()}}).catch(()=>{})
 setInterval(()=>{if(!document.hidden)void syncCalendar()},60000)
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(sub!=='editor'&&sub!=='session'&&!$('#modal').innerHTML)render();void syncCalendar()}})
 window.addEventListener('focus',()=>{if(!document.hidden)void syncCalendar()})

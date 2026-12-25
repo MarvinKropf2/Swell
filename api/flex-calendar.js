@@ -10,6 +10,17 @@ const first=(s,n)=>tags(s,n)[0]||''
 const href=s=>unescape(first(s,'href')).trim()
 const exists=(s,n)=>new RegExp('<(?:[\\w.-]+:)?'+n+'(?:[\\s/>])','i').test(s)
 const fail=(message,status=400)=>Object.assign(new Error(message),{status})
+function appleCredentials(email,password){
+ if(typeof email!=='string'||email.length>180)throw fail('Bitte gib die E-Mail-Adresse deines Apple Accounts ein.')
+ email=email.replace(/[\u200b-\u200f\u2060\ufeff]/g,'').trim()
+ if(email.length>150||!/^[^:@\s]+@[^:@\s]+$/.test(email))throw fail('Bitte prüfe die E-Mail-Adresse deines Apple Accounts.')
+ // Pasted Apple passwords can contain non-breaking hyphens or invisible formatting.
+ const invalid='Das App-spezifische Passwort muss aus vier Gruppen mit je vier Zeichen bestehen.'
+ if(typeof password!=='string'||password.length>100)throw fail(invalid)
+ const value=password.replace(/[\s\u200b-\u200f\u2060\ufeff]/g,'').replace(/[\u2010-\u2015\u2212\ufe63\uff0d]/g,'-')
+ if(!/^[a-z0-9]{4}(?:-?[a-z0-9]{4}){3}$/i.test(value))throw fail(invalid)
+ return {email,password:value.replaceAll('-','').match(/.{4}/g).join('-')}
+}
 function allowed(raw,base=ROOT){const u=new URL(raw,base);if(u.protocol!=='https:'||! /^(?:p\d+-)?caldav\.icloud\.com$/i.test(u.hostname)||u.port||u.username||u.password)throw fail('Ungültiger iCloud Kalender-Endpunkt.');return u}
 function key(){const k=process.env.SWELL_FLEX_CALENDAR_KEY;if(!k||! /^[a-f0-9]{64}$/i.test(k))throw fail('Kalenderdienst noch nicht eingerichtet.',503);return Buffer.from(k,'hex')}
 function seal(data){const iv=crypto.randomBytes(12),c=crypto.createCipheriv('aes-256-gcm',key(),iv),payload=Buffer.concat([c.update(JSON.stringify(data)),c.final()]);return Buffer.concat([iv,c.getAuthTag(),payload]).toString('base64url')}
@@ -113,8 +124,12 @@ module.exports=async(req,res)=>{
   if(action==='status')return res.json({connected:!!auth,write:!!auth?.writeCal})
   if(action==='disconnect'){cookie(res,null);return res.json({connected:false})}
   if(action==='connect'){
-   key();if(typeof b.email!=='string'||b.email.length>150||!/^[^:\s]+@[^:\s]+$/.test(b.email)||typeof b.password!=='string'||! /^[a-z0-9]{4}(?:-[a-z0-9]{4}){3}$/i.test(b.password))throw fail('Bitte Apple Account und App-spezifisches Passwort eingeben.')
-   auth={email:b.email,password:b.password,writeCal:null};auth.home=await discover(auth);await calendars(auth);cookie(res,auth);return res.json({connected:true,write:false})
+   key()
+   auth={...appleCredentials(b.email,b.password),writeCal:null}
+   auth.home=await discover(auth)
+   await calendars(auth)
+   cookie(res,auth)
+   return res.json({connected:true,write:false})
   }
   if(!auth)throw fail('Bitte verbinde zuerst deinen Apple Kalender.',401)
   if(action==='enable'){

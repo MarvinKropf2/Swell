@@ -41,3 +41,36 @@ test('iCloud discovery, cookie encryption, read, write and disconnect using mock
   await call({action:'disconnect'});assert.equal((await call({action:'status'})).body.connected,false)
  }finally{global.fetch=original}
 })
+
+test('pasted Apple credentials are normalized before discovery and saved in canonical form',async t=>{
+ const expected='Basic '+Buffer.from('test@example.test:abcd-efgh-ijkl-mnop').toString('base64')
+ t.mock.method(global,'fetch',async(url,opt)=>{
+  assert.equal(opt.headers.Authorization,expected)
+  const path=new URL(url).pathname
+  if(path==='/')return new Response(mult(resp(path,'<D:current-user-principal><D:href>/principal/</D:href></D:current-user-principal>')),{status:207})
+  if(path==='/principal/')return new Response(mult(resp(path,'<C:calendar-home-set><D:href>/home/</D:href></C:calendar-home-set>')),{status:207})
+  assert.equal(path,'/home/')
+  return new Response(mult(''),{status:207})
+ })
+ for(const password of ['abcd-efgh-ijkl-mnop ', 'abcd\u2011efgh\u2013ijkl\u2212mnop\u200b','abcd efgh\u00a0ijkl mnop','abcdefghijklmnop']){
+  const connected=await call({action:'connect',email:'\u200b test@example.test \u00a0',password})
+  assert.deepEqual(connected.body,{connected:true,write:false})
+  const sync=await call({action:'sync',from:'2026-12-21',to:'2026-12-28',zone:'Europe/Zurich'})
+  assert.deepEqual(sync.body,{busy:{},write:false})
+  await call({action:'disconnect'})
+ }
+})
+
+test('invalid Apple credentials fail locally and identify the field',async t=>{
+ const fetchMock=t.mock.method(global,'fetch',async()=>{throw Error('unexpected request')})
+ for(const password of [null,123,'abcd-efgh-ijkl-mno','abcd-efgh-ijkl-mnopq','abcd--efgh-ijkl-mnop','abcd-efgh-ijkl-mno!']){
+  const result=await call({action:'connect',email:'test@example.test',password})
+  assert.equal(result.code,400)
+  assert.match(result.body.error,/App-spezifische Passwort/)
+ }
+ const result=await call({action:'connect',email:'bad email@example.test',password:'abcd-efgh-ijkl-mnop'})
+ assert.equal(result.code,400)
+ assert.match(result.body.error,/E-Mail/)
+ assert.equal(fetchMock.mock.callCount(),0)
+ assert.equal((await call({action:'status'})).body.connected,false)
+})
